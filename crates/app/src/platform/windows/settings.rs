@@ -1,6 +1,6 @@
 //! The settings window. Runs in a process of its own, so it only uses memory while open.
 //! Each control saves its own value to the settings file and tells the background app.
-use super::{apps, login, settings_path, show_message, tray, wide, CLASS, WM_SETTINGS_CHANGED};
+use super::{apps, login, settings_path, show_message, wide, CLASS, WM_SETTINGS_CHANGED};
 use crate::{
     settings_form::{self as form, AppRow},
     settings_store::SettingsStore,
@@ -28,6 +28,8 @@ use windows_sys::Win32::{
 };
 
 pub const WINDOW: &str = "eyeprotect-settings";
+/// The first icon in the program file, set in build.rs.
+const LOGO: *const u16 = std::ptr::without_provenance(1);
 const SAVE_TIMER: usize = 1;
 const SAVE_DELAY: u32 = 500;
 /// Numbers wait longer, so that "4" is not used while someone is typing "45".
@@ -137,7 +139,7 @@ pub fn run() -> ExitCode {
         class.lpszClassName = name.as_ptr();
         class.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
         class.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-        class.hIcon = tray::make_icon(false);
+        class.hIcon = LoadIconW(instance, LOGO);
         RegisterClassW(&class);
         let window = CreateWindowExW(
             0,

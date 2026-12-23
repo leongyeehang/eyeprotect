@@ -1,9 +1,10 @@
-//! Linker settings for Windows: the manifest, and libraries loaded only when first used.
+//! Windows settings: the logo, the manifest, and libraries loaded only when first used.
 use std::env;
 
 fn main() {
     println!("cargo:rerun-if-changed=windows.manifest");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=assets/eyeprotect.ico");
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;
     }
@@ -16,4 +17,10 @@ fn main() {
     }
     println!("cargo:rustc-link-arg-bins=delayimp.lib");
     println!("cargo:rustc-link-arg-bins=/IGNORE:4199"); // a library nothing imported
+    #[cfg(windows)]
+    winresource::WindowsResource::new()
+        .set_icon("assets/eyeprotect.ico")
+        .set("FileDescription", "eyeprotect")
+        .compile_for("eyeprotect")
+        .expect("could not add the logo");
 }

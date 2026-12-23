@@ -1,3 +1,5 @@
+<img src="docs/logo.png" width="96" alt="eyeprotect logo: a green eye on a dark blue tile">
+
 # eyeprotect
 
 A tiny break reminder for your eyes. Every 20 minutes it asks you to look at something 20 feet (6 m) away for 20 seconds. The rest of the time it stays out of the way and uses almost nothing.

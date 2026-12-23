@@ -121,7 +121,7 @@ impl Drop for Tray {
     }
 }
 
-pub fn make_icon(dimmed: bool) -> HICON {
+fn make_icon(dimmed: bool) -> HICON {
     // SAFETY: both bitmaps have the size and depth given. CreateIconIndirect copies them.
     unsafe {
         let size = GetSystemMetrics(SM_CXSMICON).max(16);

@@ -93,6 +93,7 @@ struct Screen {
     args: BreakArgs,
     fonts: Fonts,
     model: Model,
+    /// Whether the eye may blink. The fade always runs.
     animate: bool,
     start: Instant,
     panes: Vec<Pane>,
@@ -227,14 +228,14 @@ impl Screen {
         }
         let opacity = match self.leaving {
             Some((_, since)) => {
-                let opacity = fade::fade_out(since.elapsed(), self.animate);
+                let opacity = fade::fade_out(since.elapsed());
                 if opacity == 0 {
                     el.exit();
                 }
                 // An early exit may start before the screen has fully faded in.
                 opacity.min(self.panes.iter().map(|p| p.opacity).max().unwrap_or(0))
             }
-            None => fade::fade_in(now, self.animate),
+            None => fade::fade_in(now),
         };
 
         let shown = self.shown(now);
@@ -252,7 +253,7 @@ impl Screen {
             }
         }
 
-        Ok(if self.leaving.is_some() || (self.animate && now < fade::IN) {
+        Ok(if self.leaving.is_some() || now < fade::IN {
             FRAME
         } else if shown.hold_progress > 0.0 {
             HOLD_FRAME
