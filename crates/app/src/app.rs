@@ -16,6 +16,8 @@ pub const KILL_AFTER: Duration = Duration::from_secs(10);
 pub enum Request {
     None,
     OpenSettings,
+    /// Show this to the user.
+    Tell(String),
     Quit,
 }
 
@@ -69,6 +71,12 @@ impl<S: System> App<S> {
                 let settings = self.store.reload().clone();
                 self.command(Command::SetSettings(settings.into()));
             }
+            Action::StartAtLogin(on) => {
+                if let Err(e) = self.system.set_start_at_login(on) {
+                    let text = "Windows did not allow changing the start at sign-in";
+                    return Request::Tell(format!("{text}: {e}"));
+                }
+            }
             Action::OpenSettings => return Request::OpenSettings,
             Action::Quit => {
                 if self.kill_at.take().is_some() {
@@ -102,6 +110,7 @@ impl<S: System> App<S> {
             settings: self.store.settings(),
             error: self.store.error(),
             app: self.app_name(),
+            starts_at_login: self.system.starts_at_login(),
         })
     }
 
@@ -243,6 +252,8 @@ mod tests {
         kills: u32,
         breaks: Vec<BreakArgs>,
         refuse_breaks: bool,
+        starts_at_login: bool,
+        refuse_login: bool,
     }
     struct FakeSystem(Rc<RefCell<Fake>>);
 
@@ -283,6 +294,17 @@ mod tests {
         }
         fn kill_break(&mut self) {
             self.0.borrow_mut().kills += 1;
+        }
+        fn starts_at_login(&self) -> bool {
+            self.0.borrow().starts_at_login
+        }
+        fn set_start_at_login(&mut self, on: bool) -> io::Result<()> {
+            let mut fake = self.0.borrow_mut();
+            if fake.refuse_login {
+                return Err(io::Error::other("no"));
+            }
+            fake.starts_at_login = on;
+            Ok(())
         }
     }
 
@@ -504,6 +526,18 @@ mod tests {
             r.run(20 * MIN);
             assert_eq!((r.fake.borrow().front_checks.get(), r.breaks()), (0, 1));
         }
+    }
+
+    #[test]
+    fn start_at_login_can_be_switched_and_reports_failure() {
+        let mut r = Rig::new("");
+        assert_eq!(r.app.action(Action::StartAtLogin(true)), Request::None);
+        assert!(r.fake.borrow().starts_at_login);
+        assert_eq!(r.app.action(Action::StartAtLogin(false)), Request::None);
+        assert!(!r.fake.borrow().starts_at_login);
+        r.fake.borrow_mut().refuse_login = true;
+        let answer = r.app.action(Action::StartAtLogin(true));
+        assert!(matches!(&answer, Request::Tell(t) if t.contains("no")), "{answer:?}");
     }
 
     #[test]

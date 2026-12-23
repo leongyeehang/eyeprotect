@@ -51,7 +51,7 @@ The project folder is empty and is not yet a git repository.
 - **Working hours (off):** days plus start/end time; outside them no breaks occur.
 - **Sound (off):** the system's own sound at break end; no audio library.
 - **Fullscreen hold (on):** one-click tray toggle, because people who code in fullscreen would otherwise never get a break.
-- **Start at login (off, my call):** tray toggle, so the app never adds itself silently.
+- **Start at login (off, my call):** tray toggle and settings tick, so the app never adds itself silently.
 
 ```
 Break screen                         Tray menu

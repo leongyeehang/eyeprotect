@@ -1,5 +1,5 @@
 //! Answers from Windows: clock, idle time, fullscreen state and the break process.
-use super::{apps, tray::Tray, WM_BREAK_EXITED};
+use super::{apps, login, tray::Tray, WM_BREAK_EXITED};
 use crate::{
     cli::to_args,
     platform::{BreakArgs, System},
@@ -183,6 +183,14 @@ impl System for WindowsSystem {
             let _ = running.child.kill();
             running.finish();
         }
+    }
+
+    fn starts_at_login(&self) -> bool {
+        login::enabled()
+    }
+
+    fn set_start_at_login(&mut self, on: bool) -> io::Result<()> {
+        login::set(on)
     }
 }
 

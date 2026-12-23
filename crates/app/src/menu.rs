@@ -16,6 +16,7 @@ pub enum Action {
     Resume,
     OpenSettings,
     Reload,
+    StartAtLogin(bool),
     Quit,
 }
 
@@ -42,6 +43,7 @@ pub struct MenuView<'a> {
     pub error: Option<&'a str>,
     /// The chosen app that is in front.
     pub app: Option<&'a str>,
+    pub starts_at_login: bool,
 }
 
 pub fn status(state: State, until_break: Option<Duration>, app: Option<&str>) -> String {
@@ -90,6 +92,11 @@ pub fn build(v: &MenuView) -> Vec<Item> {
         items: frequencies(v.settings.break_every),
     });
     items.push(Item::Separator);
+    items.push(Item::Button {
+        text: "Start when I sign in".into(),
+        action: Action::StartAtLogin(!v.starts_at_login),
+        checked: v.starts_at_login,
+    });
     items.push(button("Settings", Action::OpenSettings));
     items.push(button("Quit", Action::Quit));
     items
@@ -159,7 +166,14 @@ mod tests {
     const WARNING: State = State::Warning { until: secs(0), kind: BreakKind::Short };
 
     fn menu(state: State, settings: &Settings) -> Vec<Item> {
-        build(&MenuView { state, until_break: None, settings, error: None, app: None })
+        build(&MenuView {
+            state,
+            until_break: None,
+            settings,
+            error: None,
+            app: None,
+            starts_at_login: false,
+        })
     }
     /// The (text, checked) pairs of a submenu.
     fn submenu(items: &[Item], name: &str) -> Vec<(String, bool)> {
@@ -248,8 +262,29 @@ mod tests {
     #[test]
     fn menu_stays_short() {
         let items = menu(State::Working, &Settings::default());
-        assert_eq!(items.iter().filter(|i| **i != Item::Separator).count(), 6);
+        assert_eq!(items.iter().filter(|i| **i != Item::Separator).count(), 7);
         assert!(has(&items, &Action::Quit) && has(&items, &Action::OpenSettings));
+    }
+
+    #[test]
+    fn start_at_login_is_one_click_and_shows_its_state() {
+        let settings = Settings::default();
+        for on in [false, true] {
+            let items = build(&MenuView {
+                state: State::Working,
+                until_break: None,
+                settings: &settings,
+                error: None,
+                app: None,
+                starts_at_login: on,
+            });
+            let expected = Item::Button {
+                text: "Start when I sign in".into(),
+                action: Action::StartAtLogin(!on),
+                checked: on,
+            };
+            assert!(items.contains(&expected), "{items:?}");
+        }
     }
 
     #[test]
@@ -262,6 +297,7 @@ mod tests {
             settings: &settings,
             error,
             app: None,
+            starts_at_login: false,
         };
         let expected = "Settings problem: strict must be true or false";
         assert_eq!(build(&v)[0], Item::Label(expected.into()));

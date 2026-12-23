@@ -229,6 +229,7 @@ fn menu_closed(window: HWND) {
     let Some(action) = chosen else { return };
     match with_app(window, |app| app.action(action)) {
         Some(Request::OpenSettings) => settings::open(),
+        Some(Request::Tell(text)) => show_message(&text),
         // SAFETY: `window` belongs to this thread.
         Some(Request::Quit) => unsafe {
             DestroyWindow(window);

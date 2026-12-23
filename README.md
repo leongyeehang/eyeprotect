@@ -30,6 +30,7 @@ Measured on one Windows 11 PC. See [how, and the limits](docs/footprint.md). A f
 1. Download `eyeprotect-windows-x64.zip` from the releases page.
 2. Unzip it to a folder where it can stay, and run `eyeprotect.exe`.
 3. Look for the green eye in the tray. Windows may hide it behind the **^** arrow.
+4. To start eyeprotect with Windows, click the green eye and choose **Start when I sign in**.
 
 The program is not signed, so Windows may show "Windows protected your PC". To continue, choose **More info**, then **Run anyway**. You can check the download against the `.sha256` file first:
 
@@ -37,7 +38,7 @@ The program is not signed, so Windows may show "Windows protected your PC". To c
 Get-FileHash .\eyeprotect-windows-x64.zip
 ```
 
-To uninstall, turn off **Start when I sign in** in the settings, choose **Quit** in the tray menu, then delete the program folder and `%APPDATA%\eyeprotect`.
+To uninstall, turn off **Start when I sign in** in the tray menu, choose **Quit** there, then delete the program folder and `%APPDATA%\eyeprotect`.
 
 ## Settings
 

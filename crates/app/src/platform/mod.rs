@@ -31,6 +31,9 @@ pub trait System {
     fn play_sound(&mut self);
     fn start_break(&mut self, args: &BreakArgs) -> std::io::Result<()>;
     fn kill_break(&mut self);
+    /// Whether this copy of the program starts when the user signs in.
+    fn starts_at_login(&self) -> bool;
+    fn set_start_at_login(&mut self, on: bool) -> std::io::Result<()>;
 }
 
 /// What the break screen process is told to show.
