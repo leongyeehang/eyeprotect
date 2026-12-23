@@ -138,3 +138,12 @@ MIT licence (**my call**). Before the first public push, check the git author em
 1. Create the git repository and save this design as `docs/superpowers/specs/2026-12-22-eyeprotect-design.md`.
 2. Write the detailed step-by-step build plan using the writing-plans skill.
 3. Install the missing build tools: this machine has git, but not Rust or the Microsoft C++ build tools that Rust uses on Windows (a download of several GB). Then start with the footprint test.
+
+## Additions, 2026-12-23: installer and updates
+
+- **Installer (user's request):** `eyeprotect-setup.exe`, built with Inno Setup (**my call**: free, widely used, already on GitHub's build machines). Installs for the current user only, so it never needs an administrator. Two ticks: start at sign-in and check for updates, both on for a new installation. Adds the Start menu entry and the Installed apps entry. The zip stays.
+- **Updates (user's request):** on by default and can be turned off in the installer, the settings window and the file (`check_for_updates`). **Check for updates** in the tray menu works either way. This replaces the earlier rule of no network requests.
+- **How it checks:** a minute after starting, then daily, or an hour after a failure. Never while something is fullscreen, a chosen app is in front, or a break is showing. A helper process asks `github.com/.../releases/latest` where it leads and reads the version from that address. The background app gets the answer as an exit code, so it never loads anything for the network.
+- **One click:** clicking the notification, or **Update to x.y.z** in the menu, downloads that version's installer and its `.sha256` over HTTPS, compares them, and runs the installer silently. It closes the app, replaces it, keeps all choices and starts it again. If anything fails, the old version starts again and the user is told.
+- **Copies from the zip** only open the download page, because they can be in any folder.
+- **Limit:** the checksum comes from the same place as the installer, so it catches damage, not someone who has taken over the GitHub account. Protection against that needs a signing key kept outside GitHub.

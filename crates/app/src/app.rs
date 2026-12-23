@@ -4,6 +4,7 @@ use crate::{
     menu::{self, Action, Item, MenuView},
     platform::{BreakArgs, System},
     settings_store::SettingsStore,
+    update::{Answer, Version},
 };
 use eyeprotect_core::engine::{BreakKind, Command, Effect, Engine, Inputs, Outcome, State};
 use std::{fs, io::Write, path::PathBuf, time::Duration};
@@ -18,8 +19,15 @@ pub enum Request {
     OpenSettings,
     /// Show this to the user.
     Tell(String),
+    CheckForUpdates,
+    Update(Version),
     Quit,
 }
+
+/// Signing in is busy, and the network may not be there yet.
+const FIRST_UPDATE_CHECK: Duration = Duration::from_secs(60);
+const NEXT_UPDATE_CHECK: Duration = Duration::from_secs(24 * 3600);
+const UPDATE_RETRY: Duration = Duration::from_secs(3600);
 
 const LOG_LIMIT: u64 = 64 * 1024;
 
@@ -31,12 +39,27 @@ pub struct App<S> {
     kill_at: Option<Duration>,
     /// The chosen app that is in front, and the name to show for it.
     pausing_app: Option<(PathBuf, String)>,
+    /// When to look for a newer version again.
+    update_at: Duration,
+    update: Option<Version>,
+    /// Whether the last notification offered the update.
+    offered_update: bool,
 }
 
 impl<S: System> App<S> {
     pub fn new(system: S, store: SettingsStore) -> App<S> {
         let engine = Engine::new(store.settings().clone(), system.now());
-        App { system, store, engine, kill_at: None, pausing_app: None }
+        let update_at = system.now() + FIRST_UPDATE_CHECK;
+        App {
+            system,
+            store,
+            engine,
+            kill_at: None,
+            pausing_app: None,
+            update_at,
+            update: None,
+            offered_update: false,
+        }
     }
 
     /// Call when `next_check` has passed, and after the computer wakes.
@@ -50,6 +73,7 @@ impl<S: System> App<S> {
         }
         let effect = self.engine.tick(&inputs);
         self.apply(effect);
+        self.look_for_update(&inputs);
     }
 
     pub fn action(&mut self, a: Action) -> Request {
@@ -77,6 +101,8 @@ impl<S: System> App<S> {
                     return Request::Tell(format!("{text}: {e}"));
                 }
             }
+            Action::CheckForUpdates => return Request::CheckForUpdates,
+            Action::Update(version) => return Request::Update(version),
             Action::OpenSettings => return Request::OpenSettings,
             Action::Quit => {
                 if self.kill_at.take().is_some() {
@@ -103,6 +129,29 @@ impl<S: System> App<S> {
         self.command(Command::BreakEnded(outcome.unwrap_or(Outcome::Completed)));
     }
 
+    /// The helper that looked for a newer version has closed.
+    pub fn update_checked(&mut self, answer: Answer) {
+        match answer {
+            Answer::Newest => {}
+            Answer::Failed => self.update_at = self.system.now() + UPDATE_RETRY,
+            Answer::Newer(version) if version > Version::current() => {
+                self.update = Some(version);
+                let text = format!("Version {version} is available. Click here to update.");
+                self.system.warn(&text);
+                self.offered_update = true;
+            }
+            Answer::Newer(_) => {}
+        }
+    }
+
+    /// The user clicked the last notification.
+    pub fn notification_clicked(&mut self) -> Request {
+        match self.update {
+            Some(version) if self.offered_update => Request::Update(version),
+            _ => Request::None,
+        }
+    }
+
     pub fn menu(&self) -> Vec<Item> {
         menu::build(&MenuView {
             state: self.engine.state(),
@@ -111,6 +160,7 @@ impl<S: System> App<S> {
             error: self.store.error(),
             app: self.app_name(),
             starts_at_login: self.system.starts_at_login(),
+            update: self.update,
         })
     }
 
@@ -173,6 +223,15 @@ impl<S: System> App<S> {
         }
     }
 
+    /// Only when a notification would not get in the way.
+    fn look_for_update(&mut self, inputs: &Inputs) {
+        let busy = inputs.fullscreen || inputs.pause_app || self.kill_at.is_some();
+        if self.store.settings().check_for_updates && !busy && inputs.now >= self.update_at {
+            let started = self.system.check_for_update().is_ok();
+            self.update_at = inputs.now + if started { NEXT_UPDATE_CHECK } else { UPDATE_RETRY };
+        }
+    }
+
     fn command(&mut self, c: Command) {
         let inputs = self.inputs();
         let effect = self.engine.command(c, &inputs);
@@ -189,6 +248,7 @@ impl<S: System> App<S> {
                 };
                 if !text.is_empty() {
                     self.system.warn(text);
+                    self.offered_update = false;
                 }
             }
             Some(Effect::StartBreak { kind, length, strict }) => {
@@ -254,6 +314,7 @@ mod tests {
         refuse_breaks: bool,
         starts_at_login: bool,
         refuse_login: bool,
+        update_checks: u32,
     }
     struct FakeSystem(Rc<RefCell<Fake>>);
 
@@ -297,6 +358,10 @@ mod tests {
         }
         fn starts_at_login(&self) -> bool {
             self.0.borrow().starts_at_login
+        }
+        fn check_for_update(&mut self) -> io::Result<()> {
+            self.0.borrow_mut().update_checks += 1;
+            Ok(())
         }
         fn set_start_at_login(&mut self, on: bool) -> io::Result<()> {
             let mut fake = self.0.borrow_mut();
@@ -538,6 +603,80 @@ mod tests {
         r.fake.borrow_mut().refuse_login = true;
         let answer = r.app.action(Action::StartAtLogin(true));
         assert!(matches!(&answer, Request::Tell(t) if t.contains("no")), "{answer:?}");
+    }
+
+    const HOUR: u64 = 60 * MIN;
+
+    #[test]
+    fn looks_for_updates_soon_after_starting_and_then_daily() {
+        let mut r = Rig::new("");
+        let checks = |r: &Rig| r.fake.borrow().update_checks;
+        r.run(59);
+        assert_eq!(checks(&r), 0);
+        r.run(3 * MIN);
+        assert_eq!(checks(&r), 1);
+        r.app.update_checked(Answer::Newest);
+        r.run(23 * HOUR);
+        assert_eq!(checks(&r), 1);
+        r.run(2 * HOUR);
+        assert_eq!(checks(&r), 2);
+        r.app.update_checked(Answer::Failed);
+        r.run(2 * HOUR);
+        assert_eq!(checks(&r), 3, "tries again sooner after a failure");
+    }
+
+    #[test]
+    fn never_looks_for_updates_by_itself_when_turned_off() {
+        let mut r = Rig::new("check_for_updates = false");
+        r.run(50 * HOUR);
+        assert_eq!(r.fake.borrow().update_checks, 0);
+        assert_eq!(r.app.action(Action::CheckForUpdates), Request::CheckForUpdates);
+    }
+
+    #[test]
+    fn does_not_look_for_updates_while_something_is_fullscreen() {
+        let mut r = Rig::new("");
+        r.fake.borrow_mut().fullscreen = true;
+        r.run(5 * HOUR);
+        assert_eq!(r.fake.borrow().update_checks, 0);
+        r.fake.borrow_mut().fullscreen = false;
+        r.run(10 * MIN);
+        assert_eq!(r.fake.borrow().update_checks, 1);
+    }
+
+    #[test]
+    fn an_update_is_offered_and_one_click_takes_it() {
+        let mut r = Rig::new("");
+        let newer = Version::parse("9.0.1").unwrap();
+        r.app.update_checked(Answer::Newer(newer));
+        let shown = r.fake.borrow().warnings.clone();
+        assert_eq!(shown, ["Version 9.0.1 is available. Click here to update."]);
+        assert_eq!(r.app.notification_clicked(), Request::Update(newer));
+        assert!(r
+            .app
+            .menu()
+            .iter()
+            .any(|i| matches!(i, Item::Button { action, .. } if *action == Action::Update(newer))));
+        assert_eq!(r.app.action(Action::Update(newer)), Request::Update(newer));
+    }
+
+    #[test]
+    fn clicking_a_break_reminder_does_not_update() {
+        let mut r = Rig::new("");
+        assert_eq!(r.app.notification_clicked(), Request::None);
+        r.app.update_checked(Answer::Newer(Version::parse("9.0.1").unwrap()));
+        r.run(20 * MIN - 1);
+        assert_eq!(r.fake.borrow().warnings.last().unwrap(), "Eye break in 10 seconds");
+        assert_eq!(r.app.notification_clicked(), Request::None);
+    }
+
+    #[test]
+    fn an_older_version_is_not_offered() {
+        let mut r = Rig::new("");
+        for old in ["0.0.1", env!("CARGO_PKG_VERSION")] {
+            r.app.update_checked(Answer::Newer(Version::parse(old).unwrap()));
+        }
+        assert!(r.fake.borrow().warnings.is_empty());
     }
 
     #[test]

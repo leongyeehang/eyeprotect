@@ -21,24 +21,25 @@ Measured on one Windows 11 PC. See [how, and the limits](docs/footprint.md). A f
 - **Pauses for the apps you choose:** the countdown stops while one of them is in front, for games or presenting. Off by default.
 - **Snooze, skip or pause** whenever you need to.
 - **Optional:** long breaks, working hours, a sound at the end, start at login, and a strict mode without snooze and skip. In strict mode, holding Esc or the exit button for 5 seconds always gets you out.
-- **Private:** makes no network requests. The blurred background is a copy of your screen that stays in memory and is never saved.
+- **One-click updates:** when there is a new version, click the notification and it updates itself. You can turn the daily check off and look for updates only when you want to.
+- **Private:** the only thing it goes online for is updates. A minute after starting, and then once a day, it asks GitHub for the newest version number, and it downloads an update only when you click. It sends nothing about you, though GitHub sees your internet address, as any website does. The blurred background is a copy of your screen that stays in memory and is never saved.
 
 ## Install
 
 **Windows 10 or 11, 64-bit.** Linux and macOS are planned.
 
-1. Download `eyeprotect-windows-x64.zip` from the releases page.
-2. Unzip it to a folder where it can stay, and run `eyeprotect.exe`.
-3. Look for the green eye in the tray. Windows may hide it behind the **^** arrow.
-4. To start eyeprotect with Windows, click the green eye and choose **Start when I sign in**.
+1. Download **`eyeprotect-setup.exe`** from the [latest release](https://github.com/leongyeehang/eyeprotect/releases/latest) and run it. It installs only for you, so it does not need an administrator.
+2. Look for the green eye in the tray. Windows may hide it behind the **^** arrow.
+
+**Without installing:** download `eyeprotect-windows-x64.zip` instead, unzip it to a folder where it can stay, and run `eyeprotect.exe`. This copy tells you about new versions and opens the download page, but does not replace itself.
 
 The program is not signed, so Windows may show "Windows protected your PC". To continue, choose **More info**, then **Run anyway**. You can check the download against the `.sha256` file first:
 
 ```powershell
-Get-FileHash .\eyeprotect-windows-x64.zip
+Get-FileHash .\eyeprotect-setup.exe
 ```
 
-To uninstall, turn off **Start when I sign in** in the tray menu, choose **Quit** there, then delete the program folder and `%APPDATA%\eyeprotect`.
+To uninstall, use **Installed apps** in Windows settings. For a copy from the zip, turn off **Start when I sign in** in the tray menu, choose **Quit** there, then delete the program folder and `%APPDATA%\eyeprotect`.
 
 ## Settings
 
@@ -62,7 +63,7 @@ The background program is only a timer and a tray icon. The break screen, the se
 
 ## Build from source
 
-Install [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then run:
+Install [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then run the commands below. To build the installer as well, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `scripts\package-windows.ps1`.
 
 ```powershell
 cargo test --workspace

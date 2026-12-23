@@ -1,4 +1,4 @@
-use crate::platform::BreakArgs;
+use crate::{platform::BreakArgs, update::Version};
 use eyeprotect_core::{
     engine::{BreakKind, Outcome},
     settings::BreakStyle,
@@ -12,6 +12,18 @@ pub enum Mode {
     Settings,
     /// Entries as written by `menu::to_lines`.
     Menu(Vec<String>),
+    /// The background app, started again by an update.
+    Updated,
+    /// Looks for a newer version. Shows the result only if `show` is set.
+    CheckForUpdate {
+        show: bool,
+    },
+    InstallUpdate(Version),
+    /// Choices made in the installer.
+    Setup {
+        login: bool,
+        updates: bool,
+    },
     Version,
 }
 
@@ -29,6 +41,22 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
             "--version" => return Ok(Mode::Version),
             "--menu" => return Ok(Mode::Menu(args.collect())),
             "--settings" => return Ok(Mode::Settings),
+            "--updated" => return Ok(Mode::Updated),
+            "--check-update" => return Ok(Mode::CheckForUpdate { show: false }),
+            "--check-update-now" => return Ok(Mode::CheckForUpdate { show: true }),
+            "--install-update" => {
+                let version = Version::parse(&value()?).ok_or("not a version number")?;
+                return Ok(Mode::InstallUpdate(version));
+            }
+            "--setup" => {
+                let mut choice = |name: &str| match value()?.strip_prefix(name) {
+                    Some("=on") => Ok(true),
+                    Some("=off") => Ok(false),
+                    _ => Err(format!("--setup needs {name}=on or {name}=off")),
+                };
+                let (login, updates) = (choice("login")?, choice("updates")?);
+                return Ok(Mode::Setup { login, updates });
+            }
             "--break-screen" => break_screen = true,
             "--title" => title = value()?,
             "--text" => text = value()?,
@@ -149,12 +177,25 @@ mod tests {
         assert_eq!(parse("--settings"), Ok(Mode::Settings));
         assert_eq!(parse(""), Ok(Mode::Background));
         assert_eq!(parse("--version"), Ok(Mode::Version));
+        assert_eq!(parse("--updated"), Ok(Mode::Updated));
+        assert_eq!(parse("--check-update"), Ok(Mode::CheckForUpdate { show: false }));
+        assert_eq!(parse("--check-update-now"), Ok(Mode::CheckForUpdate { show: true }));
+        let version = Version::parse("1.2.3").unwrap();
+        assert_eq!(parse("--install-update 1.2.3"), Ok(Mode::InstallUpdate(version)));
+        let setup = Mode::Setup { login: true, updates: false };
+        assert_eq!(parse("--setup login=on updates=off"), Ok(setup));
     }
 
     #[test]
     fn bad_arguments_are_errors() {
         for line in [
             "--nope",
+            "--install-update",
+            "--install-update ../evil",
+            "--setup",
+            "--setup login=on",
+            "--setup updates=on login=on",
+            "--setup login=yes updates=on",
             "--break-screen",
             "--break-screen --seconds 0 --kind short --style popup",
             "--break-screen --seconds x --kind short --style popup",

@@ -9,9 +9,14 @@ mod unsupported;
 #[cfg(windows)]
 mod windows;
 #[cfg(not(windows))]
-pub use unsupported::{run, run_menu, run_settings};
+pub use unsupported::*;
 #[cfg(windows)]
-pub use windows::{may_take_focus, run, settings::run as run_settings, tray::run as run_menu};
+pub use windows::{
+    may_take_focus, run, set_up,
+    settings::run as run_settings,
+    tray::run as run_menu,
+    update::{check_for_update, install as install_update},
+};
 
 /// What the background app needs from the operating system.
 pub trait System {
@@ -34,6 +39,8 @@ pub trait System {
     /// Whether this copy of the program starts when the user signs in.
     fn starts_at_login(&self) -> bool;
     fn set_start_at_login(&mut self, on: bool) -> std::io::Result<()>;
+    /// Starts looking for a newer version. The answer comes later.
+    fn check_for_update(&mut self) -> std::io::Result<()>;
 }
 
 /// What the break screen process is told to show.

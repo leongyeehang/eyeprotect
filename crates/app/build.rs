@@ -12,7 +12,7 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
     println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{folder}\\windows.manifest");
     // The background app never needs these, so it should not carry them in memory.
-    for library in ["comctl32", "comdlg32", "dwmapi", "ole32", "version"] {
+    for library in ["comctl32", "comdlg32", "dwmapi", "ole32", "version", "winhttp", "bcrypt"] {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{library}.dll");
     }
     println!("cargo:rustc-link-arg-bins=delayimp.lib");

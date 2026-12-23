@@ -5,3 +5,4 @@ pub mod menu;
 pub mod platform;
 pub mod settings_form;
 pub mod settings_store;
+pub mod update;

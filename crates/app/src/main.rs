@@ -6,7 +6,11 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     match cli::parse_args(std::env::args().skip(1)) {
-        Ok(cli::Mode::Background) => platform::run(),
+        Ok(cli::Mode::Background) => platform::run(false),
+        Ok(cli::Mode::Updated) => platform::run(true),
+        Ok(cli::Mode::CheckForUpdate { show }) => platform::check_for_update(show),
+        Ok(cli::Mode::InstallUpdate(version)) => platform::install_update(version),
+        Ok(cli::Mode::Setup { login, updates }) => platform::set_up(login, updates),
         Ok(cli::Mode::BreakScreen(args)) => break_screen::run(args),
         Ok(cli::Mode::Menu(lines)) => platform::run_menu(&lines),
         Ok(cli::Mode::Settings) => platform::run_settings(),

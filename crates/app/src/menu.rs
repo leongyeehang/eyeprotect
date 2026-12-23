@@ -1,4 +1,5 @@
 //! The tray menu as plain data, so every system shows the same one.
+use crate::update::Version;
 use eyeprotect_core::{
     engine::State,
     settings::{Change, Settings},
@@ -17,6 +18,8 @@ pub enum Action {
     OpenSettings,
     Reload,
     StartAtLogin(bool),
+    CheckForUpdates,
+    Update(Version),
     Quit,
 }
 
@@ -44,6 +47,8 @@ pub struct MenuView<'a> {
     /// The chosen app that is in front.
     pub app: Option<&'a str>,
     pub starts_at_login: bool,
+    /// A newer version, if one is known.
+    pub update: Option<Version>,
 }
 
 pub fn status(state: State, until_break: Option<Duration>, app: Option<&str>) -> String {
@@ -64,6 +69,10 @@ pub fn status(state: State, until_break: Option<Duration>, app: Option<&str>) ->
 
 pub fn build(v: &MenuView) -> Vec<Item> {
     let mut items = vec![];
+    if let Some(version) = v.update {
+        items.push(button(&format!("Update to {version}"), Action::Update(version)));
+        items.push(Item::Separator);
+    }
     if let Some(error) = v.error {
         items.push(Item::Label(format!("Settings problem: {error}")));
     }
@@ -97,6 +106,9 @@ pub fn build(v: &MenuView) -> Vec<Item> {
         action: Action::StartAtLogin(!v.starts_at_login),
         checked: v.starts_at_login,
     });
+    if v.update.is_none() {
+        items.push(button("Check for updates", Action::CheckForUpdates));
+    }
     items.push(button("Settings", Action::OpenSettings));
     items.push(button("Quit", Action::Quit));
     items
@@ -173,6 +185,7 @@ mod tests {
             error: None,
             app: None,
             starts_at_login: false,
+            update: None,
         })
     }
     /// The (text, checked) pairs of a submenu.
@@ -262,7 +275,7 @@ mod tests {
     #[test]
     fn menu_stays_short() {
         let items = menu(State::Working, &Settings::default());
-        assert_eq!(items.iter().filter(|i| **i != Item::Separator).count(), 7);
+        assert_eq!(items.iter().filter(|i| **i != Item::Separator).count(), 8);
         assert!(has(&items, &Action::Quit) && has(&items, &Action::OpenSettings));
     }
 
@@ -277,6 +290,7 @@ mod tests {
                 error: None,
                 app: None,
                 starts_at_login: on,
+                update: None,
             });
             let expected = Item::Button {
                 text: "Start when I sign in".into(),
@@ -285,6 +299,27 @@ mod tests {
             };
             assert!(items.contains(&expected), "{items:?}");
         }
+    }
+
+    #[test]
+    fn a_known_update_replaces_the_check() {
+        let settings = Settings::default();
+        let build = |update| {
+            build(&MenuView {
+                state: State::Working,
+                until_break: None,
+                settings: &settings,
+                error: None,
+                app: None,
+                starts_at_login: false,
+                update,
+            })
+        };
+        let newer = Version::parse("9.0.1").unwrap();
+        let items = build(Some(newer));
+        assert_eq!(items[0], button("Update to 9.0.1", Action::Update(newer)));
+        assert!(!has(&items, &Action::CheckForUpdates));
+        assert!(build(None).contains(&button("Check for updates", Action::CheckForUpdates)));
     }
 
     #[test]
@@ -298,6 +333,7 @@ mod tests {
             error,
             app: None,
             starts_at_login: false,
+            update: None,
         };
         let expected = "Settings problem: strict must be true or false";
         assert_eq!(build(&v)[0], Item::Label(expected.into()));

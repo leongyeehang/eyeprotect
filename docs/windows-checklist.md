@@ -33,3 +33,9 @@ Set `break_every_minutes = 1` and `break_length_seconds = 5` in the settings fil
 | Typo in the settings file shows in the menu | Not checked |
 | Windows animations off: break still fades in and out | Passed 2026-12-23, hidden desktop |
 | Starting a second copy shows a message | Not checked |
+| Installer: both pages, Start menu and Installed apps entries, uninstall | Passed 2026-12-23, hidden desktop |
+| One-click update, from the menu and from Check for updates | Passed 2026-12-23, hidden desktop, local server |
+| Failed update (damaged, missing, file in use) keeps the old version | Passed 2026-12-23, hidden desktop, local server |
+| Clicking the update notification | Not checked |
+| Update from GitHub itself | Not checked |
+| Copy from the zip opens the download page | Not checked |

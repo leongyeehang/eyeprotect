@@ -1,5 +1,5 @@
-# Draws the logo: crates\app\assets\eyeprotect.ico and docs\logo.png.
-# Only needed after changing the drawing, because both files are kept in git.
+# Draws the logo: crates\app\assets\eyeprotect.ico, docs\logo.png and installer\side.png.
+# Only needed after changing the drawing, because the files are kept in git.
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 Add-Type -AssemblyName System.Drawing
@@ -62,4 +62,12 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 foreach ($picture in $pictures) { $out.Write([byte[]]$picture) }
 [IO.File]::WriteAllBytes("$PWD\crates\app\assets\eyeprotect.ico", $stream.ToArray())
 [IO.File]::WriteAllBytes("$PWD\docs\logo.png", (Get-Png (New-Logo 256)))
-Get-Item crates\app\assets\eyeprotect.ico, docs\logo.png | Select-Object Name, Length
+
+# The picture beside the last page of the installer.
+$side = New-Object Drawing.Bitmap 328, 628
+$g = [Drawing.Graphics]::FromImage($side)
+$g.Clear([Drawing.ColorTranslator]::FromHtml("#172B3D"))
+$g.DrawImage((New-Logo 256), 36, 186, 256, 256)
+$g.Dispose()
+[IO.File]::WriteAllBytes("$PWD\installer\side.png", (Get-Png $side))
+Get-Item crates\app\assets\eyeprotect.ico, docs\logo.png, installer\side.png | Select-Object Name, Length

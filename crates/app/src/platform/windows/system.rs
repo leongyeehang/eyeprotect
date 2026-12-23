@@ -1,8 +1,9 @@
 //! Answers from Windows: clock, idle time, fullscreen state and the break process.
-use super::{apps, login, tray::Tray, WM_BREAK_EXITED};
+use super::{apps, login, tray::Tray, WM_BREAK_EXITED, WM_UPDATE_CHECKED};
 use crate::{
     cli::to_args,
     platform::{BreakArgs, System},
+    update::Answer,
 };
 use eyeprotect_core::hours::LocalTime;
 use std::{
@@ -98,11 +99,19 @@ pub struct WindowsSystem {
     window: HWND,
     pub tray: Tray,
     running: Option<Running>,
+    /// The helper that looks for a newer version.
+    checking: Option<Running>,
 }
 
 impl WindowsSystem {
     pub fn new(window: HWND) -> WindowsSystem {
-        WindowsSystem { window, tray: Tray::new(window), running: None }
+        WindowsSystem { window, tray: Tray::new(window), running: None, checking: None }
+    }
+
+    /// The answer of the update helper, once it has closed.
+    pub fn take_update_answer(&mut self) -> Option<Answer> {
+        let checking = self.checking.take_if(|r| r.has_exited())?;
+        Some(Answer::from_code(checking.finish()))
     }
 
     /// The exit code of the break screen, if one is open and has closed by itself.
@@ -127,6 +136,11 @@ pub fn idle() -> Duration {
 unsafe extern "system" fn break_exited(window: *mut c_void, _: u8) {
     // SAFETY: posting a message is allowed from any thread.
     unsafe { PostMessageW(window, WM_BREAK_EXITED, 0, 0) };
+}
+
+unsafe extern "system" fn update_checked(window: *mut c_void, _: u8) {
+    // SAFETY: as above.
+    unsafe { PostMessageW(window, WM_UPDATE_CHECKED, 0, 0) };
 }
 
 impl System for WindowsSystem {
@@ -191,6 +205,12 @@ impl System for WindowsSystem {
 
     fn set_start_at_login(&mut self, on: bool) -> io::Result<()> {
         login::set(on)
+    }
+
+    fn check_for_update(&mut self) -> io::Result<()> {
+        let args = ["--check-update".to_string()];
+        self.checking = Some(Running::start(&args, self.window, Some(update_checked))?);
+        Ok(())
     }
 }
 

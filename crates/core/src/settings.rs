@@ -21,6 +21,9 @@ strict = false
 # Play a sound when a break ends: true or false.
 sound = false
 
+# Ask GitHub after starting and then once a day whether there is a newer version: true or false.
+check_for_updates = true
+
 # A longer break that replaces the short one after enough work.
 [long_breaks]
 # true or false.
@@ -110,6 +113,7 @@ pub struct Settings {
     pub hold_during_fullscreen: bool,
     pub strict: bool,
     pub sound: bool,
+    pub check_for_updates: bool,
     pub long_breaks: LongBreaks,
     pub working_hours: WorkingHours,
     pub messages: Messages,
@@ -126,6 +130,7 @@ pub enum Change {
     BreakStyle(BreakStyle),
     Strict(bool),
     Sound(bool),
+    CheckForUpdates(bool),
     WorkingHours(bool),
     PauseForApps(bool),
     Apps(Vec<String>),
@@ -145,6 +150,7 @@ impl Default for Settings {
             hold_during_fullscreen: true,
             strict: false,
             sound: false,
+            check_for_updates: true,
             long_breaks: LongBreaks {
                 enabled: false,
                 after: Duration::from_secs(60 * 60),
@@ -188,6 +194,7 @@ impl Settings {
                 "hold_during_fullscreen" => s.hold_during_fullscreen = boolean(key, item)?,
                 "strict" => s.strict = boolean(key, item)?,
                 "sound" => s.sound = boolean(key, item)?,
+                "check_for_updates" => s.check_for_updates = boolean(key, item)?,
                 "long_breaks" => read_long_breaks(section(key, item)?, &mut s.long_breaks)?,
                 "working_hours" => read_hours(section(key, item)?, &mut s.working_hours)?,
                 "messages" => read_messages(section(key, item)?, &mut s.messages)?,
@@ -330,6 +337,7 @@ pub fn apply_change(text: &str, change: &Change) -> Result<String, SettingsError
         Change::BreakStyle(BreakStyle::Popup) => set(root, "break_style", "popup".into()),
         Change::Strict(on) => set(root, "strict", (*on).into()),
         Change::Sound(on) => set(root, "sound", (*on).into()),
+        Change::CheckForUpdates(on) => set(root, "check_for_updates", (*on).into()),
         Change::LongBreaks(on) => set_in(root, "long_breaks", "enabled", (*on).into()),
         Change::WorkingHours(on) => set_in(root, "working_hours", "enabled", (*on).into()),
         Change::PauseForApps(on) => set_in(root, "pause_for_apps", "enabled", (*on).into()),
@@ -542,6 +550,17 @@ mod tests {
             assert!(set(Change::LongBreaks(true)).long_breaks.enabled);
             assert_eq!(set(Change::BreakStyle(BreakStyle::Popup)).break_style, BreakStyle::Popup);
         }
+    }
+
+    #[test]
+    fn update_checks_are_on_unless_turned_off() {
+        assert!(Settings::parse("").unwrap().check_for_updates);
+        assert!(DEFAULT_FILE.contains("\ncheck_for_updates = true\n"));
+        for text in ["", "[messages]\nlong_text = ''\n", DEFAULT_FILE] {
+            let out = apply_change(text, &Change::CheckForUpdates(false)).unwrap();
+            assert!(!Settings::parse(&out).unwrap().check_for_updates, "{out}");
+        }
+        assert!(error("check_for_updates = 1").contains("check_for_updates"));
     }
 
     #[test]

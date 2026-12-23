@@ -1,6 +1,6 @@
 //! The settings window. Runs in a process of its own, so it only uses memory while open.
 //! Each control saves its own value to the settings file and tells the background app.
-use super::{apps, login, settings_path, show_message, wide, CLASS, WM_SETTINGS_CHANGED};
+use super::{apps, login, settings_path, show_message, wide, CLASS, LOGO, WM_SETTINGS_CHANGED};
 use crate::{
     settings_form::{self as form, AppRow},
     settings_store::SettingsStore,
@@ -28,14 +28,12 @@ use windows_sys::Win32::{
 };
 
 pub const WINDOW: &str = "eyeprotect-settings";
-/// The first icon in the program file, set in build.rs.
-const LOGO: *const u16 = std::ptr::without_provenance(1);
 const SAVE_TIMER: usize = 1;
 const SAVE_DELAY: u32 = 500;
 /// Numbers wait longer, so that "4" is not used while someone is typing "45".
 const NUMBER_DELAY: u32 = 2000;
 /// Client area before display scaling.
-const SIZE: (i32, i32) = (888, 600);
+const SIZE: (i32, i32) = (888, 608);
 
 const EVERY_BAR: u16 = 100;
 const EVERY: u16 = 101;
@@ -54,6 +52,7 @@ const HOURS: u16 = 131;
 const SOUND: u16 = 132;
 const STRICT: u16 = 133;
 const LOGIN: u16 = 134;
+const UPDATES: u16 = 135;
 const STATUS: u16 = 140;
 const OPEN_FILE: u16 = 141;
 const NOTE: u16 = 0;
@@ -248,9 +247,10 @@ fn controls() -> Vec<Control> {
     add(SOUND, "BUTTON", "Play a sound when a break ends", CHECK, (r, 438, 396, 24));
     add(STRICT, "BUTTON", "Strict mode: hide Snooze and Skip", CHECK, (r, 466, 396, 24));
     add(LOGIN, "BUTTON", "Start when I sign in", CHECK, (r, 494, 396, 24));
+    add(UPDATES, "BUTTON", "Check for updates once a day", CHECK, (r, 522, 396, 24));
 
-    add(STATUS, label, "", plain, (l, 543, 660, 40));
-    add(OPEN_FILE, "BUTTON", "Open settings file", PUSH, (r + 256, 546, 140, 30));
+    add(STATUS, label, "", plain, (l, 552, 660, 40));
+    add(OPEN_FILE, "BUTTON", "Open settings file", PUSH, (r + 256, 554, 140, 30));
 
     for (text, x, y) in
         [("Breaks", l, 18), ("Your words", l, 166), ("When to wait", r, 18), ("More", r, 346)]
@@ -437,6 +437,7 @@ impl Form {
         set_ticked(window, SOUND, s.sound);
         set_ticked(window, STRICT, s.strict);
         set_ticked(window, LOGIN, login::enabled());
+        set_ticked(window, UPDATES, s.check_for_updates);
         set_text(window, LONG, &form::long_breaks_label(s));
         set_text(window, HOURS, &form::working_hours_label(s));
         for id in [APPS, ADD_APP] {
@@ -558,6 +559,7 @@ impl Form {
             HOURS => Change::WorkingHours(on),
             SOUND => Change::Sound(on),
             STRICT => Change::Strict(on),
+            UPDATES => Change::CheckForUpdates(on),
             LOGIN => {
                 let result = login::set(on);
                 self.show(window);
@@ -795,6 +797,6 @@ mod tests {
         let count = ids.len();
         ids.sort();
         ids.dedup();
-        assert_eq!((ids.len(), count), (23, 23));
+        assert_eq!((ids.len(), count), (24, 24));
     }
 }

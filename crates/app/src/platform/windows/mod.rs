@@ -4,34 +4,41 @@ mod login;
 pub mod settings;
 mod system;
 pub mod tray;
+pub mod update;
 
 use crate::{
     app::{App, Request},
     cli::menu_number,
     menu::{self, Action, Item},
+    platform::System,
     settings_store::SettingsStore,
+    update::Version,
 };
+use eyeprotect_core::settings::Change;
 use std::{
     cell::{Cell, RefCell},
     mem::zeroed,
     path::PathBuf,
-    process::ExitCode,
+    process::{Command, ExitCode},
     ptr::null_mut,
 };
 use system::{Running, WindowsSystem};
 use windows_sys::Win32::{
     Foundation::*,
     System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
-    UI::{HiDpi::*, WindowsAndMessaging::*},
+    UI::{HiDpi::*, Shell::NIN_BALLOONUSERCLICK, WindowsAndMessaging::*},
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_BREAK_EXITED: u32 = WM_APP + 2;
 const WM_MENU_EXITED: u32 = WM_APP + 4;
+const WM_UPDATE_CHECKED: u32 = WM_APP + 5;
 /// Sent by the settings window after it saves.
 const WM_SETTINGS_CHANGED: u32 = WM_APP + 3;
 const CLASS: &str = "eyeprotect";
 const TIMER: usize = 1;
+/// The first icon in the program file, set in build.rs.
+const LOGO: *const u16 = std::ptr::without_provenance(1);
 
 thread_local! {
     static APP: RefCell<Option<App<WindowsSystem>>> = const { RefCell::new(None) };
@@ -59,7 +66,7 @@ fn settings_path() -> Option<PathBuf> {
     Some(PathBuf::from(folder).join(r"eyeprotect\settings.toml"))
 }
 
-pub fn run() -> ExitCode {
+pub fn run(updated: bool) -> ExitCode {
     let name = wide(CLASS);
     // SAFETY: plain window set-up on this thread. All strings outlive the calls.
     unsafe {
@@ -107,6 +114,10 @@ pub fn run() -> ExitCode {
         let store = SettingsStore::open(path);
         APP.set(Some(App::new(WindowsSystem::new(window), store)));
         with_app(window, App::check);
+        if updated {
+            let text = format!("eyeprotect was updated to version {}.", Version::current());
+            with_app(window, |app| app.system_mut().warn(&text));
+        }
 
         let mut message: MSG = zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
@@ -142,6 +153,9 @@ impl App<WindowsSystem> {
         if let Some(code) = self.system_mut().take_exit() {
             self.break_exited(code);
         }
+        if let Some(answer) = self.system_mut().take_update_answer() {
+            self.update_checked(answer);
+        }
         self.tick();
     }
 
@@ -156,7 +170,7 @@ impl App<WindowsSystem> {
 
 unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
-        WM_TIMER | WM_BREAK_EXITED => {
+        WM_TIMER | WM_BREAK_EXITED | WM_UPDATE_CHECKED => {
             with_app(window, App::check);
         }
         WM_POWERBROADCAST if w as u32 == PBT_APMRESUMEAUTOMATIC => {
@@ -170,6 +184,10 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
             });
         }
         WM_TRAY if matches!(l as u32, WM_LBUTTONUP | WM_RBUTTONUP) => open_menu(window),
+        WM_TRAY if l as u32 == NIN_BALLOONUSERCLICK => {
+            let request = with_app(window, |app| app.notification_clicked());
+            carry_out(window, request);
+        }
         // SAFETY: `window` belongs to this thread.
         WM_CLOSE => unsafe {
             with_app(window, |app| app.action(Action::Quit));
@@ -227,14 +245,48 @@ fn menu_closed(window: HWND) {
     let Some((items, running)) = closed else { return };
     let chosen = menu_number(running.finish()).and_then(|n| menu::action_at(&items, n));
     let Some(action) = chosen else { return };
-    match with_app(window, |app| app.action(action)) {
+    let request = with_app(window, |app| app.action(action));
+    carry_out(window, request);
+}
+
+fn carry_out(window: HWND, request: Option<Request>) {
+    match request {
         Some(Request::OpenSettings) => settings::open(),
+        Some(Request::CheckForUpdates) => start_helper(&["--check-update-now"]),
+        Some(Request::Update(version)) => {
+            start_helper(&["--install-update", &version.to_string()]);
+        }
         Some(Request::Tell(text)) => show_message(&text),
         // SAFETY: `window` belongs to this thread.
         Some(Request::Quit) => unsafe {
             DestroyWindow(window);
         },
         _ => {}
+    }
+}
+
+/// Starts this program again for something that ends by itself.
+fn start_helper(args: &[&str]) {
+    let started = std::env::current_exe().and_then(|exe| Command::new(exe).args(args).spawn());
+    match started {
+        // SAFETY: no preconditions. Lets the helper come to the front.
+        Ok(helper) => unsafe {
+            AllowSetForegroundWindow(helper.id());
+        },
+        Err(e) => show_message(&format!("eyeprotect could not start a part of itself: {e}")),
+    }
+}
+
+/// Saves the choices made in the installer.
+pub fn set_up(at_login: bool, updates: bool) -> ExitCode {
+    let saved = settings_path().is_some_and(|path| {
+        let mut store = SettingsStore::open(path);
+        store.settings().check_for_updates == updates
+            || store.change(&Change::CheckForUpdates(updates)).is_ok()
+    });
+    match (login::set(at_login), saved) {
+        (Ok(()), true) => ExitCode::SUCCESS,
+        _ => ExitCode::FAILURE,
     }
 }
 
