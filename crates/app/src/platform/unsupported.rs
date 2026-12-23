@@ -22,10 +22,26 @@ pub fn check_for_update(_show: bool) -> ExitCode {
     unsupported()
 }
 
+pub fn find_call() -> ExitCode {
+    unsupported()
+}
+
+pub fn find_video() -> ExitCode {
+    unsupported()
+}
+
 pub fn install_update(_: Version) -> ExitCode {
     unsupported()
 }
 
 pub fn set_up(_login: bool, _updates: bool) -> ExitCode {
+    unsupported()
+}
+
+pub fn control(_: crate::control::Control) -> ExitCode {
+    unsupported()
+}
+
+pub fn play_sound(_file: &str) -> ExitCode {
     unsupported()
 }

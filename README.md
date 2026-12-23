@@ -18,11 +18,14 @@ Measured on one Windows 11 PC. See [how, and the limits](docs/footprint.md). A f
 - **Two styles:** a smooth full screen blur, or a small popup in the corner that lets you keep working. Both show an eye that blinks slowly, so you can blink along.
 - **Your words:** write what the break and the reminder say, in most languages.
 - **Good timing:** warns you 10 seconds ahead, waits for fullscreen apps and presentations, and starts over when you have been away.
+- **Knows when you are busy:** can wait for calls and Do Not Disturb, and notice that you are watching a video instead of being away. Off by default.
 - **Pauses for the apps you choose:** the countdown stops while one of them is in front, for games or presenting. Off by default.
-- **Snooze, skip or pause** whenever you need to.
-- **Optional:** long breaks, working hours, a sound at the end, start at login, and a strict mode without snooze and skip. In strict mode, holding Esc or the exit button for 5 seconds always gets you out.
+- **Snooze, skip or pause** whenever you need to, also with keyboard shortcuts of your choice.
+- **Small reminders** to blink and to sit up between breaks. They go away by themselves. Off by default.
+- **Your look and sound:** your own picture instead of the blur, and your own sound when a break ends.
+- **Optional:** long breaks with guided eye exercises, a snooze limit, working hours, a history of your breaks, start at login, and a strict mode without snooze and skip. In strict mode, holding Esc or the exit button for 5 seconds always gets you out.
 - **One-click updates:** when there is a new version, click the notification and it updates itself. You can turn the daily check off and look for updates only when you want to.
-- **Private:** the only thing it goes online for is updates. A minute after starting, and then once a day, it asks GitHub for the newest version number, and it downloads an update only when you click. It sends nothing about you, though GitHub sees your internet address, as any website does. The blurred background is a copy of your screen that stays in memory and is never saved.
+- **Private:** the only thing it goes online for is updates. A minute after starting, and then once a day, it asks GitHub for the newest version number, and it downloads an update only when you click. It sends nothing about you, though GitHub sees your internet address, as any website does. The blurred background is a copy of your screen that stays in memory and is never saved. If you let it wait for calls, it asks Windows whether an app is using the microphone. It never listens. The history is a file on your PC.
 
 ## Install
 
@@ -45,11 +48,30 @@ To uninstall, use **Installed apps** in Windows settings. For a copy from the zi
 
 Choose **Settings** in the tray menu. Changes are saved as you make them.
 
-A few details, such as the days and times of working hours, are only in the settings file. **Open settings file** takes you there, and each setting is explained in the file. If something in it is wrong, the menu and the settings window show the problem, and the app keeps your last working settings.
+A few details, such as the days and times of working hours, are only in the settings file. **Open file** on the **General** page takes you there, and each setting is explained in the file. If something in it is wrong, the menu and the settings window show the problem, and the app keeps your last working settings.
+
+## For scripts and terminals
+
+`eyeprotect.exe` controls the copy that is running. The installer puts it in `%LOCALAPPDATA%\Programs\eyeprotect`.
+
+| Command | What it does |
+|---|---|
+| `eyeprotect status` | Shows what it is doing |
+| `eyeprotect break` | Takes a break now |
+| `eyeprotect pause 30` | Pauses for 30 minutes, or until resumed without a number |
+| `eyeprotect resume` | Ends the pause |
+| `eyeprotect snooze`, `eyeprotect skip` | Snoozes or skips the break that is due |
+| `eyeprotect quit` | Closes it |
+
+In PowerShell, add `| Out-Host` to wait for the answer.
+
+Under **General** you can also set a command to run when a break starts and when it ends. It runs in `cmd` without a window. At the start, `EYEPROTECT_BREAK` is `short` or `long`. At the end, `EYEPROTECT_RESULT` is `taken`, `skipped` or `snoozed`. What your command uses comes on top of the figures above.
 
 ## Known limits
 
-- Reading, or watching a video in a window, for 5 minutes without touching the mouse or keyboard counts as being away.
+- Reading, or watching a video in a window, for 5 minutes without touching the mouse or keyboard counts as being away. For videos, turn on **Notice when I am watching a video**. It works with players that tell Windows they are playing.
+- **Wait while I am on a call** goes by the microphone. A call with only the camera on is not noticed, and an app that always uses the microphone looks like a call that never ends. If breaks stop coming, the tray menu names the app.
+- **Wait while Do Not Disturb is on** relies on something Windows does not document, so a Windows update may stop it from working. Breaks then come as usual.
 - If you work in fullscreen apps, breaks wait until you leave them. Turn off **Wait while something is fullscreen** to get breaks anyway.
 - A video behind the blur looks frozen until the break ends, because the background is a still picture.
 - When a window running as administrator is in front, the break may not receive key presses. The mouse still works.

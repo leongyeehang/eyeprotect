@@ -1,4 +1,8 @@
-use crate::{platform::BreakArgs, update::Version};
+use crate::{
+    control::{Control, HELP},
+    platform::BreakArgs,
+    update::Version,
+};
 use eyeprotect_core::{
     engine::{BreakKind, Outcome},
     settings::BreakStyle,
@@ -19,28 +23,49 @@ pub enum Mode {
         show: bool,
     },
     InstallUpdate(Version),
+    /// Answers which program is using the microphone.
+    FindCall,
+    /// Answers whether a video is playing.
+    FindVideo,
     /// Choices made in the installer.
     Setup {
         login: bool,
         updates: bool,
     },
     Version,
+    Help,
+    /// A command from a terminal, for the copy that is running.
+    Control(Control),
+    PlaySound(String),
 }
 
 pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
-    let (mut break_screen, mut strict) = (false, false);
+    let (mut break_screen, mut strict, mut snooze, mut note) = (false, false, true, false);
     let (mut length, mut kind, mut style) = (None, None, None);
-    let (mut title, mut text) = (String::new(), String::new());
+    let (mut title, mut text, mut picture) = (String::new(), String::new(), String::new());
+    let mut guide = false;
     let mut args = args.peekable();
     if args.peek().is_none() {
         return Ok(Mode::Background);
     }
+    let mut first = true;
     while let Some(arg) = args.next() {
+        let first = std::mem::take(&mut first);
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
+            "--help" | "-h" | "help" => return Ok(Mode::Help),
+            "--play-sound" => return Ok(Mode::PlaySound(value()?)),
+            word if first && !word.starts_with('-') => {
+                let minutes = args.next();
+                let control = Control::parse(word, minutes.as_deref());
+                let known = control.filter(|_| args.next().is_none());
+                return known.map(Mode::Control).ok_or(format!("Not understood. Try:\n{HELP}"));
+            }
             "--version" => return Ok(Mode::Version),
             "--menu" => return Ok(Mode::Menu(args.collect())),
             "--settings" => return Ok(Mode::Settings),
+            "--find-call" => return Ok(Mode::FindCall),
+            "--find-video" => return Ok(Mode::FindVideo),
             "--updated" => return Ok(Mode::Updated),
             "--check-update" => return Ok(Mode::CheckForUpdate { show: false }),
             "--check-update-now" => return Ok(Mode::CheckForUpdate { show: true }),
@@ -61,6 +86,10 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
             "--title" => title = value()?,
             "--text" => text = value()?,
             "--strict" => strict = true,
+            "--no-snooze" => snooze = false,
+            "--note" => note = true,
+            "--guide" => guide = true,
+            "--picture" => picture = value()?,
             "--seconds" => {
                 let seconds = value()?.parse().ok().filter(|s| *s > 0);
                 length = Some(seconds.ok_or("--seconds must be a positive whole number")?);
@@ -85,7 +114,18 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
     match (break_screen, length, kind, style) {
         (true, Some(seconds), Some(kind), Some(style)) => {
             let length = Duration::from_secs(seconds);
-            Ok(Mode::BreakScreen(BreakArgs { length, kind, strict, style, title, text }))
+            Ok(Mode::BreakScreen(BreakArgs {
+                length,
+                kind,
+                guide,
+                picture,
+                strict,
+                snooze,
+                note,
+                style,
+                title,
+                text,
+            }))
         }
         _ => Err("--break-screen needs --seconds, --kind and --style".into()),
     }
@@ -103,8 +143,19 @@ pub fn to_args(b: &BreakArgs) -> Vec<String> {
     };
     let mut args = vec!["--break-screen", "--seconds", &seconds, "--kind", kind, "--style", style];
     args.extend(["--title", &b.title, "--text", &b.text]);
-    if b.strict {
-        args.push("--strict");
+    if !b.picture.is_empty() {
+        args.extend(["--picture", &b.picture]);
+    }
+    let flags = [
+        (b.strict, "--strict"),
+        (!b.snooze, "--no-snooze"),
+        (b.note, "--note"),
+        (b.guide, "--guide"),
+    ];
+    for (on, arg) in flags {
+        if on {
+            args.push(arg);
+        }
     }
     args.into_iter().map(String::from).collect()
 }
@@ -154,7 +205,20 @@ mod tests {
         ] {
             let length = Duration::from_secs(20);
             let (title, text) = ("Say \"hi\" --strict".into(), String::new());
-            let b = BreakArgs { length, kind, strict, style, title, text };
+            let (snooze, note) = (strict, !strict);
+            let (guide, picture) = (strict, if strict { "a b.jpg" } else { "" }.to_string());
+            let b = BreakArgs {
+                length,
+                kind,
+                strict,
+                snooze,
+                note,
+                guide,
+                picture,
+                style,
+                title,
+                text,
+            };
             assert_eq!(parse_args(to_args(&b).into_iter()), Ok(Mode::BreakScreen(b)));
         }
     }
@@ -177,6 +241,12 @@ mod tests {
         assert_eq!(parse("--settings"), Ok(Mode::Settings));
         assert_eq!(parse(""), Ok(Mode::Background));
         assert_eq!(parse("--version"), Ok(Mode::Version));
+        assert_eq!(parse("help"), Ok(Mode::Help));
+        assert_eq!(parse("pause 30"), Ok(Mode::Control(Control::Pause(Some(30)))));
+        assert_eq!(parse("status"), Ok(Mode::Control(Control::Status)));
+        assert_eq!(parse("--play-sound a.wav"), Ok(Mode::PlaySound("a.wav".into())));
+        assert_eq!(parse("--find-call"), Ok(Mode::FindCall));
+        assert_eq!(parse("--find-video"), Ok(Mode::FindVideo));
         assert_eq!(parse("--updated"), Ok(Mode::Updated));
         assert_eq!(parse("--check-update"), Ok(Mode::CheckForUpdate { show: false }));
         assert_eq!(parse("--check-update-now"), Ok(Mode::CheckForUpdate { show: true }));
@@ -190,6 +260,10 @@ mod tests {
     fn bad_arguments_are_errors() {
         for line in [
             "--nope",
+            "nope",
+            "pause 30 40",
+            "--strict pause",
+            "--play-sound",
             "--install-update",
             "--install-update ../evil",
             "--setup",

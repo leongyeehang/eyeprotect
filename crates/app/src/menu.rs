@@ -44,14 +44,15 @@ pub struct MenuView<'a> {
     pub until_break: Option<Duration>,
     pub settings: &'a Settings,
     pub error: Option<&'a str>,
-    /// The chosen app that is in front.
-    pub app: Option<&'a str>,
+    /// What breaks are waiting for, such as the name of an app.
+    pub reason: Option<&'a str>,
     pub starts_at_login: bool,
+    pub can_snooze: bool,
     /// A newer version, if one is known.
     pub update: Option<Version>,
 }
 
-pub fn status(state: State, until_break: Option<Duration>, app: Option<&str>) -> String {
+pub fn status(state: State, until_break: Option<Duration>, reason: Option<&str>) -> String {
     match state {
         State::Working => {
             let left = until_break.unwrap_or_default().as_secs().div_ceil(60).max(1);
@@ -59,9 +60,9 @@ pub fn status(state: State, until_break: Option<Duration>, app: Option<&str>) ->
         }
         State::Warning { .. } | State::Cooldown { .. } => "Break starting".into(),
         State::Break { .. } => "On a break".into(),
-        State::Held => "Held: fullscreen app".into(),
+        State::Held => format!("Held: {}", reason.unwrap_or("fullscreen app")),
         State::Away => "Away".into(),
-        State::AppPaused => format!("Paused: {}", app.unwrap_or("chosen app")),
+        State::AppPaused => format!("Paused: {}", reason.unwrap_or("chosen app")),
         State::Paused { .. } => "Paused".into(),
         State::OffHours => "Outside working hours".into(),
     }
@@ -76,13 +77,15 @@ pub fn build(v: &MenuView) -> Vec<Item> {
     if let Some(error) = v.error {
         items.push(Item::Label(format!("Settings problem: {error}")));
     }
-    items.push(Item::Label(status(v.state, v.until_break, v.app)));
+    items.push(Item::Label(status(v.state, v.until_break, v.reason)));
     if !matches!(v.state, State::Break { .. }) {
         items.push(button("Take a break now", Action::TakeBreak));
     }
     let due = matches!(v.state, State::Warning { .. } | State::Held | State::Cooldown { .. });
-    if due && !v.settings.strict {
+    if due && v.can_snooze {
         items.push(button("Snooze 5 min", Action::Snooze));
+    }
+    if due && !v.settings.strict {
         items.push(button("Skip this break", Action::Skip));
     }
     items.push(match v.state {
@@ -183,8 +186,9 @@ mod tests {
             until_break: None,
             settings,
             error: None,
-            app: None,
+            reason: None,
             starts_at_login: false,
+            can_snooze: !settings.strict,
             update: None,
         })
     }
@@ -288,8 +292,9 @@ mod tests {
                 until_break: None,
                 settings: &settings,
                 error: None,
-                app: None,
+                reason: None,
                 starts_at_login: on,
+                can_snooze: true,
                 update: None,
             });
             let expected = Item::Button {
@@ -310,8 +315,9 @@ mod tests {
                 until_break: None,
                 settings: &settings,
                 error: None,
-                app: None,
+                reason: None,
                 starts_at_login: false,
+                can_snooze: true,
                 update,
             })
         };
@@ -331,8 +337,9 @@ mod tests {
             until_break: None,
             settings: &settings,
             error,
-            app: None,
+            reason: None,
             starts_at_login: false,
+            can_snooze: true,
             update: None,
         };
         let expected = "Settings problem: strict must be true or false";

@@ -22,6 +22,7 @@ pub enum Input {
 pub struct Model {
     length: Duration,
     strict: bool,
+    snooze: bool,
     /// When Esc and the exit button were pressed, tracked apart so one cannot cancel the other.
     key_since: Option<Duration>,
     button_since: Option<Duration>,
@@ -29,7 +30,13 @@ pub struct Model {
 
 impl Model {
     pub fn new(args: &BreakArgs) -> Model {
-        Model { length: args.length, strict: args.strict, key_since: None, button_since: None }
+        Model {
+            length: args.length,
+            strict: args.strict,
+            snooze: args.snooze,
+            key_since: None,
+            button_since: None,
+        }
     }
 
     pub fn input(&mut self, i: Input, now: Duration) -> Option<Outcome> {
@@ -52,7 +59,7 @@ impl Model {
             Input::Escape { down: true } | Input::SkipClick | Input::CloseRequested => {
                 Some(Outcome::Skipped)
             }
-            Input::SnoozeKey | Input::SnoozeClick => Some(Outcome::Snoozed),
+            Input::SnoozeKey | Input::SnoozeClick if self.snooze => Some(Outcome::Snoozed),
             _ => None,
         }
     }
@@ -87,7 +94,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eyeprotect_core::{engine::BreakKind, settings::BreakStyle};
+
     use Input::*;
     use Outcome::*;
 
@@ -95,9 +102,12 @@ mod tests {
         Duration::from_secs_f64(seconds)
     }
     fn model(strict: bool) -> Model {
-        let (length, kind, style) = (at(20.0), BreakKind::Short, BreakStyle::Fullscreen);
-        let (title, text) = (String::new(), String::new());
-        Model::new(&BreakArgs { length, kind, strict, style, title, text })
+        let args =
+            ["--break-screen", "--seconds", "20", "--kind", "short", "--style", "fullscreen"];
+        match crate::cli::parse_args(args.into_iter().map(String::from)) {
+            Ok(crate::cli::Mode::BreakScreen(args)) => Model::new(&BreakArgs { strict, ..args }),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -105,6 +115,15 @@ mod tests {
         let mut m = model(false);
         assert_eq!(m.tick(at(19.9)), None);
         assert_eq!(m.tick(at(20.0)), Some(Completed));
+    }
+
+    #[test]
+    fn snooze_can_be_used_up() {
+        for input in [SnoozeKey, SnoozeClick] {
+            let mut m = Model { snooze: false, ..model(false) };
+            assert_eq!(m.input(input, at(2.0)), None);
+            assert_eq!(m.input(SkipClick, at(2.0)), Some(Skipped));
+        }
     }
 
     #[test]

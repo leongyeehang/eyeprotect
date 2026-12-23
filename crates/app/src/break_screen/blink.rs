@@ -33,7 +33,7 @@ pub fn still_for(now: Duration, animate: bool) -> Option<Duration> {
     }
 }
 
-fn smooth(x: f32) -> f32 {
+pub fn smooth(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 

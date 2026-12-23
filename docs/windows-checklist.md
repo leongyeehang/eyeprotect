@@ -33,6 +33,18 @@ Set `break_every_minutes = 1` and `break_length_seconds = 5` in the settings fil
 | Typo in the settings file shows in the menu | Not checked |
 | Windows animations off: break still fades in and out | Passed 2026-12-23, hidden desktop |
 | Starting a second copy shows a message | Not checked |
+| Settings window: all seven pages, shortcuts, own picture and sound, Cancel, deleting the history | Passed 2026-12-23, hidden desktop |
+| Settings window after the redesign: pages at 100%, 125%, 150% and 200% scaling, keyboard focus, disabled and switched-on rows | Passed 2026-12-23, hidden desktop, pictures |
+| Settings window: high contrast theme | Not checked |
+| Terminal commands, also with `>` and a pipe in cmd | Passed 2026-12-23, hidden desktop |
+| Own scripts at break start and end | Passed 2026-12-23, hidden desktop |
+| Small blink reminder appears, lets clicks through and goes away | Passed 2026-12-23, hidden desktop |
+| Eye exercises and own picture on the break | Passed 2026-12-23, hidden desktop |
+| Microphone in use is noticed and names the app | Passed 2026-12-23, test program |
+| Break waits for a real call, and comes after it | Not checked |
+| Shortcuts with real key presses | Not checked |
+| Break waits while Do Not Disturb is really on | Not checked |
+| Own sound can be heard | Not checked |
 | Installer: both pages, Start menu and Installed apps entries, uninstall | Passed 2026-12-23, hidden desktop |
 | One-click update, from the menu and from Check for updates | Passed 2026-12-23, hidden desktop, local server |
 | Failed update (damaged, missing, file in use) keeps the old version | Passed 2026-12-23, hidden desktop, local server |

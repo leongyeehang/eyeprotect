@@ -33,10 +33,15 @@ pub struct View<'a> {
     pub text: &'a str,
     pub popup: bool,
     pub strict: bool,
+    pub snooze: bool,
+    /// Only the title and the eye, in a window the size of `NOTE`.
+    pub note: bool,
     pub seconds_left: u64,
     pub hold_progress: f32,
     /// From nearly 0.0 to 1.0.
     pub eye_open: f32,
+    /// Where the eye looks, from its middle, on a 200 by 100 grid.
+    pub gaze: (f32, f32),
 }
 
 /// What to repaint. The smaller parts are the ones that change during a break.
@@ -44,12 +49,18 @@ pub struct View<'a> {
 pub enum Part {
     All,
     Eye,
+    /// Only where the iris is now and where it was, when the lids stay still.
+    Iris {
+        from: (f32, f32),
+    },
     Countdown,
     Hold,
 }
 
 /// Size of the popup before display scaling.
 pub const POPUP: (f32, f32) = (380.0, 180.0);
+/// Size of a small reminder before display scaling.
+pub const NOTE: (f32, f32) = (330.0, 84.0);
 /// The fullscreen design is drawn for this size and scaled to the monitor.
 const FULL: (f32, f32) = (1600.0, 900.0);
 
@@ -82,13 +93,20 @@ struct Layout {
 impl Layout {
     fn new(width: u32, height: u32, v: &View) -> Layout {
         let (w, h) = (width as f32, height as f32);
-        let full = if v.popup { POPUP } else { FULL };
+        let full = match (v.note, v.popup) {
+            (true, _) => NOTE,
+            (false, true) => POPUP,
+            (false, false) => FULL,
+        };
         let s = (w / full.0).min(h / full.1);
         let fit = |text, weight, size: f32, fw: f32, fh: f32| {
             v.fonts.fit(text, weight, size * s, fw * s, fh * s)
         };
-        let ids: &[ButtonId] =
-            if v.strict { &[ButtonId::Hold] } else { &[ButtonId::Snooze, ButtonId::Skip] };
+        let ids: &[ButtonId] = match (v.strict, v.snooze) {
+            (true, _) => &[ButtonId::Hold],
+            (false, true) => &[ButtonId::Snooze, ButtonId::Skip],
+            (false, false) => &[ButtonId::Skip],
+        };
         // Buttons are as wide as their words, plus room on both sides.
         let row = |left: f32, top: f32, size: f32, pad: f32, bh: f32, gap: f32| {
             let mut x = left;
@@ -101,6 +119,23 @@ impl Layout {
             ids.iter().map(&mut place).collect::<Vec<_>>()
         };
 
+        if v.note {
+            let title = fit(v.title, Weight::SemiBold, 18.0, 206.0, 64.0);
+            let nowhere = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+            return Layout {
+                eye: Rect { x: w - 88.0 * s, y: h / 2.0 - 17.0 * s, w: 68.0 * s, h: 34.0 * s },
+                title_top: (h - title.height()) / 2.0,
+                title,
+                text: fit("", Weight::Regular, 16.0, 1.0, 1.0),
+                text_top: h,
+                words_x: 20.0 * s,
+                centered: false,
+                countdown: nowhere,
+                countdown_size: 0.0,
+                buttons: vec![],
+                label: 0.0,
+            };
+        }
         if v.popup {
             let title = fit(v.title, Weight::SemiBold, 20.0, 280.0, 50.0);
             let text = fit(v.text, Weight::Regular, 16.0, 336.0, 40.0);
@@ -168,18 +203,20 @@ fn label(id: ButtonId, popup: bool) -> &'static str {
     }
 }
 
-pub fn draw(buf: &mut [u32], width: u32, height: u32, view: &View, part: Part) {
+/// Paints one part and returns the area that may have changed.
+pub fn draw(buf: &mut [u32], width: u32, height: u32, view: &View, part: Part) -> Clip {
     let layout = Layout::new(width, height, view);
     let area = match part {
         Part::All => Rect { x: 0.0, y: 0.0, w: width as f32, h: height as f32 },
         Part::Eye => layout.eye,
+        Part::Iris { from } => iris_area(layout.eye, from, view.gaze),
         Part::Countdown => layout.countdown,
-        Part::Hold => layout.buttons[0].1,
+        Part::Hold => layout.buttons.first().map_or(layout.countdown, |b| b.1),
     };
     let clip = Clip::around(area, width as usize, height as usize);
     let mut canvas = Canvas { buf, width: width as usize, height: height as usize, clip };
     canvas.background(view.background);
-    canvas.eye(layout.eye, view.eye_open, !view.popup);
+    canvas.eye(layout.eye, view.eye_open, view.gaze, !view.popup);
 
     let align = if layout.centered { 0.5 } else { 0.0 };
     for (words, top, weight) in [
@@ -193,6 +230,9 @@ pub fn draw(buf: &mut [u32], width: u32, height: u32, view: &View, part: Part) {
         }
     }
 
+    if view.note {
+        return clip;
+    }
     let c = layout.countdown;
     let (x, align) = if view.popup { (c.x + c.w, 1.0) } else { (c.x + c.w / 2.0, 0.5) };
     let left = countdown(view.seconds_left, view.popup);
@@ -206,6 +246,18 @@ pub fn draw(buf: &mut [u32], width: u32, height: u32, view: &View, part: Part) {
         let words = label(*id, view.popup);
         canvas.text(view.fonts, words, Weight::Regular, layout.label, at, 0.5);
     }
+    clip
+}
+
+fn iris_area(eye: Rect, from: (f32, f32), to: (f32, f32)) -> Rect {
+    const REACH: f32 = 34.0;
+    let unit = eye.w / 200.0;
+    let side = |middle: f32, a: f32, b: f32| {
+        let (low, high) = (middle + a.min(b) - REACH, middle + a.max(b) + REACH);
+        (low * unit, (high - low) * unit)
+    };
+    let ((x, w), (y, h)) = (side(100.0, from.0, to.0), side(50.0, from.1, to.1));
+    Rect { x: eye.x + x, y: eye.y + y, w, h }
 }
 
 /// Seconds alone for short breaks, minutes and seconds from one minute up.
@@ -220,12 +272,12 @@ fn countdown(seconds: u64, popup: bool) -> String {
 }
 
 /// Whole pixels that may be painted.
-#[derive(Clone, Copy)]
-struct Clip {
-    left: usize,
-    top: usize,
-    right: usize,
-    bottom: usize,
+#[derive(Clone, Copy, Debug)]
+pub struct Clip {
+    pub left: usize,
+    pub top: usize,
+    pub right: usize,
+    pub bottom: usize,
 }
 
 impl Clip {
@@ -291,7 +343,7 @@ impl Canvas<'_> {
     }
 
     /// An eye drawn on a 200 by 100 grid. Both lids are the curve `168 t (1 - t)`.
-    fn eye(&mut self, r: Rect, open: f32, glint: bool) {
+    fn eye(&mut self, r: Rect, open: f32, gaze: (f32, f32), glint: bool) {
         let unit = r.w / 200.0;
         self.each(r, |px, py, pixel| {
             let (x, y) = ((px - r.x) / unit, (py - r.y) / unit - 50.0);
@@ -306,7 +358,9 @@ impl Canvas<'_> {
             let slope = 168.0 * (1.0 - 2.0 * t) / 192.0;
             // Distances are in pixels, so half a pixel either side gives soft edges.
             let cover = |inside: f32| (inside * unit + 0.5).clamp(0.0, 1.0);
-            let circle = |cx: f32, cy: f32, radius: f32| cover(radius - (x - cx).hypot(y - cy));
+            let circle = |cx: f32, cy: f32, radius: f32| {
+                cover(radius - (x - gaze.0 - cx).hypot(y - gaze.1 - cy))
+            };
 
             let shown = cover((lid * open - y.abs()) / (slope * open).hypot(1.0));
             if shown > 0.0 {
@@ -415,9 +469,12 @@ mod tests {
             text: "Blink slowly",
             popup: false,
             strict: false,
+            snooze: true,
+            note: false,
             seconds_left: 14,
             hold_progress: 0.0,
             eye_open: 1.0,
+            gaze: (0.0, 0.0),
         }
     }
     fn paint(width: u32, height: u32, v: &View) -> Vec<u32> {
@@ -466,12 +523,32 @@ mod tests {
     }
 
     #[test]
+    fn small_reminders_fit_and_have_no_buttons() {
+        let long = "看看远处 and sit up. ".repeat(8);
+        for title in ["Blink a few times", &long[..], ""] {
+            let fonts = Fonts::for_text(title);
+            for scale in [1, 2, 3] {
+                let (w, h) = (NOTE.0 as u32 * scale, NOTE.1 as u32 * scale);
+                let v = View { title, note: true, popup: true, ..view(&fonts) };
+                let l = Layout::new(w, h, &v);
+                assert!(l.title_top >= 0.0 && l.title.height() <= h as f32, "{title}");
+                let wide = |line: &String| fonts.width(line, Weight::SemiBold, l.title.size);
+                assert!(l.title.lines.iter().all(|t| l.words_x + wide(t) <= l.eye.x), "{title}");
+                assert!(buttons(w, h, &v).is_empty());
+                assert_ne!(paint(w, h, &v), vec![BACKGROUND; (w * h) as usize]);
+            }
+        }
+    }
+
+    #[test]
     fn strict_only_offers_hold() {
         let fonts = Fonts::for_text("");
         let ids = |strict| {
             let found = buttons(800, 600, &View { strict, ..view(&fonts) });
             found.iter().map(|b| b.0).collect::<Vec<_>>()
         };
+        let used_up = buttons(800, 600, &View { snooze: false, ..view(&fonts) });
+        assert_eq!((used_up.len(), used_up[0].0), (1, ButtonId::Skip));
         assert_eq!(ids(true), [ButtonId::Hold]);
         assert_eq!(ids(false), [ButtonId::Snooze, ButtonId::Skip]);
     }
@@ -486,13 +563,22 @@ mod tests {
             let before = View { background: (!popup).then_some(&image), ..strict };
             for (part, after) in [
                 (Part::Eye, View { eye_open: 0.3, ..before }),
+                (Part::Eye, View { gaze: (-46.0, 16.0), ..before }),
+                (Part::Iris { from: before.gaze }, View { gaze: (-46.0, 16.0), ..before }),
+                (Part::Iris { from: before.gaze }, View { gaze: (3.0, -2.0), ..before }),
                 (Part::Countdown, View { seconds_left: 9, ..before }),
                 (Part::Hold, View { hold_progress: 0.4, ..before }),
             ] {
                 let mut buf = paint(width, height, &before);
                 assert!(buf != paint(width, height, &after), "{part:?} should change something");
-                draw(&mut buf, width, height, &after, part);
+                let old = buf.clone();
+                let c = draw(&mut buf, width, height, &after, part);
                 assert!(buf == paint(width, height, &after), "{part:?}, popup {popup}");
+                let changed = (0..buf.len()).filter(|i| buf[*i] != old[*i]);
+                for (x, y) in changed.map(|i| (i % width as usize, i / width as usize)) {
+                    let reported = (c.left..c.right).contains(&x) && (c.top..c.bottom).contains(&y);
+                    assert!(reported, "{x},{y} is outside {c:?}");
+                }
             }
         }
     }

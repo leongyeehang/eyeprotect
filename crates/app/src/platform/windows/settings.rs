@@ -1,14 +1,25 @@
 //! The settings window. Runs in a process of its own, so it only uses memory while open.
 //! Each control saves its own value to the settings file and tells the background app.
-use super::{apps, login, settings_path, show_message, wide, CLASS, LOGO, WM_SETTINGS_CHANGED};
+use super::{
+    apps, login, picture, settings_layout::*, settings_paint as paint, settings_path, show_message,
+    system, wide, CLASS, LOGO, WM_SETTINGS_CHANGED,
+};
 use crate::{
+    history,
     settings_form::{self as form, AppRow},
     settings_store::SettingsStore,
 };
-use eyeprotect_core::settings::{BreakStyle, Change, Message, Settings, MESSAGE_LIMIT};
+use eyeprotect_core::{
+    settings::{BreakStyle, Change, Message, Settings, MESSAGE_LIMIT, PATH_LIMIT},
+    shortcut::{Key, Shortcut},
+};
+// Named because Windows has a `STRICT` too.
+use super::settings_layout::STRICT;
+use paint::{Look, Shape};
 use std::{
     cell::{Cell, RefCell},
-    mem::{size_of, zeroed},
+    mem::{size_of, transmute, zeroed},
+    ops::RangeInclusive,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
     ptr::null_mut,
@@ -17,11 +28,13 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
-    System::{Com::*, LibraryLoader::GetModuleHandleW, Registry::*},
+    System::{
+        Com::*, Diagnostics::Debug::MessageBeep, LibraryLoader::GetModuleHandleW, Registry::*,
+    },
     UI::{
         Controls::{Dialogs::*, *},
         HiDpi::*,
-        Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
+        Input::KeyboardAndMouse::*,
         Shell::ShellExecuteW,
         WindowsAndMessaging::*,
     },
@@ -32,50 +45,63 @@ const SAVE_TIMER: usize = 1;
 const SAVE_DELAY: u32 = 500;
 /// Numbers wait longer, so that "4" is not used while someone is typing "45".
 const NUMBER_DELAY: u32 = 2000;
-/// Client area before display scaling.
-const SIZE: (i32, i32) = (888, 608);
 
-const EVERY_BAR: u16 = 100;
-const EVERY: u16 = 101;
-const LENGTH_BAR: u16 = 102;
-const LENGTH: u16 = 103;
-const FULLSCREEN: u16 = 104;
-const POPUP: u16 = 105;
-/// Six boxes in the order of `MESSAGES`.
-const WORDS: u16 = 110;
-const HOLD: u16 = 120;
-const PAUSE: u16 = 121;
-const APPS: u16 = 122;
-const ADD_APP: u16 = 123;
-const LONG: u16 = 130;
-const HOURS: u16 = 131;
-const SOUND: u16 = 132;
-const STRICT: u16 = 133;
-const LOGIN: u16 = 134;
-const UPDATES: u16 = 135;
-const STATUS: u16 = 140;
-const OPEN_FILE: u16 = 141;
-const NOTE: u16 = 0;
-
-// Two values that `windows-sys` leaves out or keeps elsewhere.
-const SS_NOPREFIX: u32 = 0x80;
+// `windows-sys` leaves this out.
 const TBM_GETPOS: u32 = WM_USER;
 
-const MESSAGES: [Message; 6] = [
+const SAVED: &str = "Changes are saved as you make them.";
+
+const MESSAGES: [Message; 8] = [
     Message::ShortTitle,
     Message::ShortText,
     Message::ShortReminder,
     Message::LongTitle,
     Message::LongText,
     Message::LongReminder,
+    Message::Blink,
+    Message::Posture,
 ];
+
+/// What a number box accepts, what it changes, and what to say about other numbers.
+type NumberBox = (RangeInclusive<u64>, fn(u64) -> Change, &'static str);
+
+fn number_box(id: u16) -> Option<NumberBox> {
+    Some(match id {
+        EVERY => (
+            form::EVERY_MINUTES,
+            |n| Change::BreakEvery(Duration::from_secs(n * 60)),
+            "Breaks can come every 1 to 240 minutes.",
+        ),
+        LENGTH => (
+            form::LENGTH_SECONDS,
+            |n| Change::BreakLength(Duration::from_secs(n)),
+            "Breaks can last 5 to 1800 seconds.",
+        ),
+        SNOOZES => {
+            (0..=10, |n| Change::SnoozeLimit(n as u32), "The limit can be 0 to 10. 0 means none.")
+        }
+        BLINK_EVERY => (1..=120, |n| Change::BlinkEvery(Duration::from_secs(n * 60)), EVERY_NOTE),
+        POSTURE_EVERY => {
+            (1..=120, |n| Change::PostureEvery(Duration::from_secs(n * 60)), EVERY_NOTE)
+        }
+        _ => return None,
+    })
+}
+const EVERY_NOTE: &str = "Small notes can come every 1 to 120 minutes.";
+
+fn is_edited(id: u16) -> bool {
+    number_box(id).is_some()
+        || (WORDS..WORDS + MESSAGES.len() as u16).contains(&id)
+        || matches!(id, START_SCRIPT | END_SCRIPT)
+}
 
 struct Form {
     store: SettingsStore,
     rows: Vec<AppRow>,
     /// Edited, but not saved yet.
     pending: Vec<u16>,
-    fonts: [HFONT; 2],
+    /// The user's picture and sound, so that trying another choice does not lose them.
+    files: [String; 2],
 }
 
 thread_local! {
@@ -84,6 +110,13 @@ thread_local! {
     static FILLING: Cell<bool> = const { Cell::new(false) };
     /// The control to go back to when the window comes to the front again.
     static FOCUSED: Cell<HWND> = const { Cell::new(null_mut()) };
+    static OPEN_PAGE: Cell<usize> = const { Cell::new(0) };
+    /// In the order of the `font` of a control.
+    static FONTS: Cell<[HFONT; 4]> = const { Cell::new(paint::NO_FONTS) };
+    /// Pixels for 96 units of the layout.
+    static SCALE: Cell<i32> = const { Cell::new(96) };
+    /// What an ordinary text box does, for the two that record keys.
+    static TEXT_BOX: Cell<WNDPROC> = const { Cell::new(None) };
 }
 
 /// Opens the window, or brings an open one to the front.
@@ -158,7 +191,7 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
         let store = SettingsStore::open(path);
-        FORM.set(Some(Form { store, rows: vec![], pending: vec![], fonts: [null_mut(); 2] }));
+        FORM.set(Some(Form { store, rows: vec![], pending: vec![], files: Default::default() }));
         create_controls(window);
         arrange(window, GetDpiForWindow(window), None);
         FOCUSED.set(GetDlgItem(window, EVERY.into()));
@@ -179,90 +212,28 @@ pub fn run() -> ExitCode {
 
 const FRAME: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 
-struct Control {
-    id: u16,
-    class: &'static str,
-    text: &'static str,
-    style: u32,
-    /// Left, top, width and height before display scaling.
-    place: (i32, i32, i32, i32),
-    heading: bool,
+/// From the units of the layout to pixels.
+fn px(v: i32) -> i32 {
+    (v * SCALE.get() + 48) / 96
 }
 
-/// Every control, in the order that Tab visits them. A label comes right before its control,
-/// which is how screen readers find its name.
-fn controls() -> Vec<Control> {
-    const CHECK: u32 = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
-    const RADIO: u32 = BS_AUTORADIOBUTTON as u32;
-    const PUSH: u32 = BS_PUSHBUTTON as u32 | WS_TABSTOP;
-    const EDIT: u32 = ES_AUTOHSCROLL as u32 | WS_TABSTOP | WS_BORDER;
-    const DIGITS: u32 = EDIT | ES_NUMBER as u32 | ES_RIGHT as u32;
-    const BAR: u32 = TBS_NOTICKS | WS_TABSTOP;
-    const LIST: u32 = LVS_REPORT
-        | LVS_NOCOLUMNHEADER
-        | LVS_SINGLESEL
-        | LVS_SHOWSELALWAYS
-        | WS_TABSTOP
-        | WS_BORDER;
-    let mut all = vec![];
-    let mut add = |id, class, text, style, place| {
-        all.push(Control { id, class, text, style, place, heading: false });
-    };
-    let (l, r) = (24, 468);
-    let label = "STATIC";
-    let plain = SS_NOPREFIX;
-
-    add(NOTE, label, "Take a break every", plain, (l, 57, 136, 22));
-    add(EVERY_BAR, "msctls_trackbar32", "", BAR, (l + 136, 54, 140, 28));
-    add(EVERY, "EDIT", "", DIGITS, (l + 284, 54, 54, 26));
-    add(NOTE, label, "minutes", plain, (l + 346, 57, 60, 22));
-    add(NOTE, label, "Rest for", plain, (l, 93, 136, 22));
-    add(LENGTH_BAR, "msctls_trackbar32", "", BAR, (l + 136, 90, 140, 28));
-    add(LENGTH, "EDIT", "", DIGITS, (l + 284, 90, 54, 26));
-    add(NOTE, label, "seconds", plain, (l + 346, 93, 60, 22));
-    add(NOTE, label, "Show it as", plain, (l, 129, 136, 22));
-    let first = RADIO | WS_GROUP | WS_TABSTOP;
-    add(FULLSCREEN, "BUTTON", "Full screen", first, (l + 142, 127, 110, 24));
-    add(POPUP, "BUTTON", "Popup", RADIO, (l + 262, 127, 90, 24));
-
-    let names = ["First line", "Second line", "Reminder 10 s before"];
-    for n in 0..6u16 {
-        let top = 226 + i32::from(n) * 34 + i32::from(n / 3) * 40;
-        let group = if n % 3 == 0 { WS_GROUP } else { 0 };
-        add(NOTE, label, names[usize::from(n % 3)], plain | group, (l, top + 3, 136, 22));
-        add(WORDS + n, "EDIT", "", EDIT, (l + 142, top, 264, 26));
+/// Shows the controls of one page and hides the others.
+unsafe fn turn_to(window: HWND, page: usize) {
+    OPEN_PAGE.set(page);
+    unsafe {
+        let mut child = GetWindow(window, GW_CHILD);
+        for c in controls() {
+            let used = c.needs == NOTE || is_ticked(window, c.needs);
+            let shown = c.page == EVERYWHERE || c.page == page && used;
+            // Silently, because Windows would draw the whole page again for each control.
+            let show = if shown { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+            let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
+            SetWindowPos(child, null_mut(), 0, 0, 0, 0, show | keep);
+            child = GetWindow(child, GW_HWNDNEXT);
+        }
+        let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
+        RedrawWindow(window, null_mut(), null_mut(), all);
     }
-
-    add(HOLD, "BUTTON", "Wait while something is fullscreen", CHECK, (r, 54, 396, 24));
-    add(PAUSE, "BUTTON", "Pause while I use certain apps", CHECK, (r, 84, 396, 24));
-    let tick = "Tick any app you have open. The countdown stops while it is in front.";
-    add(NOTE, label, tick, plain, (r + 18, 111, 378, 38));
-    add(APPS, "SysListView32", "Apps", LIST, (r + 18, 152, 378, 132));
-    let missing = "Not listed? Pick the app or its shortcut.";
-    add(NOTE, label, missing, plain, (r + 18, 297, 232, 38));
-    add(ADD_APP, "BUTTON", "Add another app\u{2026}", PUSH, (r + 256, 294, 140, 30));
-
-    add(LONG, "BUTTON", "", CHECK, (r, 382, 396, 24));
-    add(HOURS, "BUTTON", "", CHECK, (r, 410, 396, 24));
-    add(SOUND, "BUTTON", "Play a sound when a break ends", CHECK, (r, 438, 396, 24));
-    add(STRICT, "BUTTON", "Strict mode: hide Snooze and Skip", CHECK, (r, 466, 396, 24));
-    add(LOGIN, "BUTTON", "Start when I sign in", CHECK, (r, 494, 396, 24));
-    add(UPDATES, "BUTTON", "Check for updates once a day", CHECK, (r, 522, 396, 24));
-
-    add(STATUS, label, "", plain, (l, 552, 660, 40));
-    add(OPEN_FILE, "BUTTON", "Open settings file", PUSH, (r + 256, 554, 140, 30));
-
-    for (text, x, y) in
-        [("Breaks", l, 18), ("Your words", l, 166), ("When to wait", r, 18), ("More", r, 346)]
-    {
-        let place = (x, y, 380, 28);
-        all.push(Control { id: NOTE, class: label, text, style: plain, place, heading: true });
-    }
-    for (text, y) in [("Short breaks", 200), ("Long breaks", 342)] {
-        let place = (l, y, 380, 22);
-        all.push(Control { id: NOTE, class: label, text, style: plain, place, heading: false });
-    }
-    all
 }
 
 unsafe fn create_controls(window: HWND) {
@@ -289,11 +260,30 @@ unsafe fn create_controls(window: HWND) {
         send(window, LENGTH_BAR, TBM_SETRANGEMAX, 0, 300);
         send(window, LENGTH_BAR, TBM_SETRANGEMIN, 0, 5);
         send(window, LENGTH_BAR, TBM_SETPAGESIZE, 0, 10);
-        for id in [EVERY, LENGTH] {
+        for id in [EVERY, LENGTH, SNOOZES, BLINK_EVERY, POSTURE_EVERY] {
             send(window, id, EM_SETLIMITTEXT, 4, 0);
         }
-        for n in 0..6 {
+        for n in 0..MESSAGES.len() as u16 {
             send(window, WORDS + n, EM_SETLIMITTEXT, MESSAGE_LIMIT, 0);
+        }
+        for id in [START_SCRIPT, END_SCRIPT] {
+            send(window, id, EM_SETLIMITTEXT, PATH_LIMIT, 0);
+        }
+        for id in [PAUSE_KEYS, BREAK_KEYS] {
+            let record: WNDPROC = Some(record_keys);
+            let own = transmute::<WNDPROC, isize>(record);
+            let old = SetWindowLongPtrW(GetDlgItem(window, id.into()), GWLP_WNDPROC, own);
+            TEXT_BOX.set(transmute::<isize, WNDPROC>(old));
+        }
+        for page in PAGES {
+            send(window, NAV, LB_ADDSTRING, 0, wide(page).as_ptr() as isize);
+        }
+        send(window, NAV, LB_SETCURSEL, 0, 0);
+        turn_to(window, 0);
+        let mut child = GetWindow(window, GW_CHILD);
+        for c in controls() {
+            SetWindowLongPtrW(child, GWLP_USERDATA, c.font as isize);
+            child = GetWindow(child, GW_HWNDNEXT);
         }
         let style = LVS_EX_CHECKBOXES | LVS_EX_DOUBLEBUFFER | LVS_EX_FULLROWSELECT;
         send(window, APPS, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, style as isize);
@@ -326,7 +316,7 @@ unsafe fn arrange(window: HWND, dpi: u32, at: Option<RECT>) {
             w,
             work.right - work.left,
         ));
-        let px = |v: i32| (v * scale as i32 + 48) / 96;
+        SCALE.set(scale as i32);
         let (w, h) = outer(scale);
         let x = old.left.min(work.right - w).max(work.left);
         let y = old.top.min(work.bottom - h).max(work.top);
@@ -342,23 +332,32 @@ unsafe fn arrange(window: HWND, dpi: u32, at: Option<RECT>) {
             (f.lfHeight, f.lfWeight) = (-px(size), weight as i32);
             CreateFontIndirectW(&f)
         };
-        let fonts = [font(14, FW_NORMAL), font(19, FW_SEMIBOLD)];
+        let fonts = [
+            font(14, FW_NORMAL),
+            font(22, FW_SEMIBOLD),
+            font(14, FW_SEMIBOLD),
+            font(12, FW_NORMAL),
+        ];
+        let old_fonts = FONTS.replace(fonts);
 
         // Controls were created in this order, so walking the children finds each one.
         let mut child = GetWindow(window, GW_CHILD);
         for c in controls() {
             let (x, y, w, h) = c.place;
-            SendMessageW(child, WM_SETFONT, fonts[usize::from(c.heading)] as usize, 1);
+            SendMessageW(child, WM_SETFONT, fonts[c.font] as usize, 1);
             let flags = SWP_NOZORDER | SWP_NOACTIVATE;
             SetWindowPos(child, null_mut(), px(x), px(y), px(w), px(h), flags);
             child = GetWindow(child, GW_HWNDNEXT);
         }
-        send(window, APPS, LVM_SETCOLUMNWIDTH, 0, px(350) as isize);
-        with_form(|f| {
-            for old in std::mem::replace(&mut f.fonts, fonts) {
-                DeleteObject(old);
-            }
-        });
+        send(window, APPS, LVM_SETCOLUMNWIDTH, 0, px(464) as isize);
+        send(window, NAV, LB_SETITEMHEIGHT, 0, px(40) as isize);
+        for bar in [EVERY_BAR, LENGTH_BAR] {
+            send(window, bar, TBM_SETTHUMBLENGTH, px(26) as usize, 0);
+        }
+        for old in old_fonts {
+            DeleteObject(old);
+        }
+        InvalidateRect(window, null_mut(), 1);
     }
 }
 
@@ -366,8 +365,16 @@ unsafe fn send(window: HWND, id: u16, message: u32, w: WPARAM, l: LPARAM) -> LRE
     unsafe { SendDlgItemMessageW(window, id.into(), message, w, l) }
 }
 
+/// Moves a slider and draws all of it again, because its colour changes up to the knob.
+unsafe fn move_bar(window: HWND, id: u16, value: isize) {
+    unsafe {
+        send(window, id, TBM_SETPOS, 1, value);
+        InvalidateRect(GetDlgItem(window, id.into()), null_mut(), 1);
+    }
+}
+
 fn text_of(window: HWND, id: u16) -> String {
-    let mut buffer = [0u16; 512];
+    let mut buffer = [0u16; 2 * PATH_LIMIT + 1];
     // SAFETY: the size given is that of `buffer`.
     let length =
         unsafe { GetDlgItemTextW(window, id.into(), buffer.as_mut_ptr(), buffer.len() as i32) };
@@ -413,17 +420,31 @@ impl Form {
     /// Puts the current settings into every control the user is not editing.
     fn show(&mut self, window: HWND) {
         let s = self.store.settings();
-        let words = message_texts(s);
-        let every = s.break_every.as_secs() / 60;
-        let length = s.break_length.as_secs();
-        for (id, bar, value) in [(EVERY, EVERY_BAR, every), (LENGTH, LENGTH_BAR, length)] {
-            if !self.pending.contains(&id) {
-                set_text(window, id, &value.to_string());
-                // SAFETY: `window` belongs to this thread. The bar limits the value itself.
-                unsafe { send(window, bar, TBM_SETPOS, 1, value as isize) };
+        for (file, used) in self.files.iter_mut().zip([&s.background_picture, &s.sound_file]) {
+            if !used.is_empty() {
+                file.clone_from(used);
             }
         }
-        for (id, text) in (WORDS..).zip(words) {
+        let words = message_texts(s);
+        let minutes = |d: Duration| d.as_secs() / 60;
+        for (id, bar, value) in [
+            (EVERY, Some(EVERY_BAR), minutes(s.break_every)),
+            (LENGTH, Some(LENGTH_BAR), s.break_length.as_secs()),
+            (SNOOZES, None, s.snooze_limit.into()),
+            (BLINK_EVERY, None, minutes(s.blink_reminders.every)),
+            (POSTURE_EVERY, None, minutes(s.posture_reminders.every)),
+        ] {
+            if !self.pending.contains(&id) {
+                set_text(window, id, &value.to_string());
+                if let Some(bar) = bar {
+                    // SAFETY: `window` belongs to this thread. The bar limits the value itself.
+                    unsafe { move_bar(window, bar, value as isize) };
+                }
+            }
+        }
+        let scripts =
+            [(START_SCRIPT, &s.scripts.break_starts[..]), (END_SCRIPT, &s.scripts.break_ends[..])];
+        for (id, text) in (WORDS..).zip(words).chain(scripts) {
             if !self.pending.contains(&id) {
                 set_text(window, id, text);
             }
@@ -434,21 +455,52 @@ impl Form {
         set_ticked(window, PAUSE, s.pause_for_apps.enabled);
         set_ticked(window, LONG, s.long_breaks.enabled);
         set_ticked(window, HOURS, s.working_hours.enabled);
-        set_ticked(window, SOUND, s.sound);
+        set_ticked(window, CALLS, s.hold_during_calls);
+        set_ticked(window, VIDEOS, s.notice_videos);
+        set_ticked(window, QUIET, s.hold_during_do_not_disturb);
+        set_ticked(window, EXERCISES, s.long_breaks.exercises);
+        set_ticked(window, BLINK, s.blink_reminders.enabled);
+        set_ticked(window, POSTURE, s.posture_reminders.enabled);
+        set_ticked(window, HISTORY, s.keep_history);
+        let (picture, sound) = (!s.background_picture.is_empty(), !s.sound_file.is_empty());
+        set_ticked(window, BLUR, !picture);
+        set_ticked(window, OWN_PICTURE, picture);
+        set_ticked(window, NO_SOUND, !s.sound);
+        set_ticked(window, WINDOWS_SOUND, s.sound && !sound);
+        set_ticked(window, OWN_SOUND, s.sound && sound);
+        set_text(window, PICTURE_NAME, &file_name(&s.background_picture));
+        set_text(window, SOUND_NAME, &file_name(&s.sound_file));
+        for (id, keys) in [(PAUSE_KEYS, s.shortcuts.pause), (BREAK_KEYS, s.shortcuts.take_break)] {
+            set_text(window, id, &keys.map_or("None".into(), |k| k.to_string()));
+        }
+        let counts = history::last_week(&history::path(self.store.path()));
+        for (id, count) in (COUNTS..).zip([counts.taken, counts.skipped, counts.snoozed]) {
+            set_text(window, id, &count.to_string());
+        }
         set_ticked(window, STRICT, s.strict);
         set_ticked(window, LOGIN, login::enabled());
         set_ticked(window, UPDATES, s.check_for_updates);
         set_text(window, LONG, &form::long_breaks_label(s));
         set_text(window, HOURS, &form::working_hours_label(s));
-        for id in [APPS, ADD_APP] {
-            // SAFETY: both controls belong to `window`.
-            unsafe {
-                EnableWindow(GetDlgItem(window, id.into()), s.pause_for_apps.enabled.into());
-            }
+        for (id, on) in [
+            (APPS, s.pause_for_apps.enabled),
+            (ADD_APP, s.pause_for_apps.enabled),
+            (EXERCISES, s.long_breaks.enabled),
+            (PLAY, s.sound),
+        ] {
+            // SAFETY: the controls belong to `window`.
+            unsafe { EnableWindow(GetDlgItem(window, id.into()), on.into()) };
+        }
+        // The list of apps shows only while it is used.
+        let apps = unsafe { GetWindowLongW(GetDlgItem(window, APPS.into()), GWL_STYLE) as u32 };
+        let shown = apps & WS_VISIBLE != 0;
+        if OPEN_PAGE.get() == 1 && shown != is_ticked(window, PAUSE) {
+            // SAFETY: `window` belongs to this thread.
+            unsafe { turn_to(window, 1) };
         }
         let status = match self.store.error() {
             Some(e) => format!("Settings problem: {e}. Fix it in the settings file."),
-            None => "Changes are saved as you make them.".into(),
+            None => SAVED.into(),
         };
         set_text(window, STATUS, &status);
     }
@@ -506,12 +558,12 @@ impl Form {
         for id in self.pending.clone() {
             let text = text_of(window, id);
             let change = match id {
-                EVERY => form::number(&text, form::EVERY_MINUTES)
-                    .map(|n| Change::BreakEvery(Duration::from_secs(n * 60)))
-                    .ok_or("Breaks can come every 1 to 240 minutes."),
-                LENGTH => form::number(&text, form::LENGTH_SECONDS)
-                    .map(|n| Change::BreakLength(Duration::from_secs(n)))
-                    .ok_or("Breaks can last 5 to 1800 seconds."),
+                START_SCRIPT => Ok(Change::StartScript(form::message(&text))),
+                END_SCRIPT => Ok(Change::EndScript(form::message(&text))),
+                _ if number_box(id).is_some() => {
+                    let Some((range, change, problem)) = number_box(id) else { continue };
+                    form::number(&text, range).map(change).ok_or(problem)
+                }
                 _ => {
                     let which = MESSAGES[usize::from(id - WORDS)];
                     Ok(Change::Message(which, form::message(&text)))
@@ -543,8 +595,9 @@ impl Form {
         if !self.pending.contains(&id) {
             self.pending.push(id);
         }
+        let slow = number_box(id).is_some() || matches!(id, START_SCRIPT | END_SCRIPT);
+        let delay = if slow { NUMBER_DELAY } else { SAVE_DELAY };
         // SAFETY: `window` belongs to this thread. Setting a timer again restarts it.
-        let delay = if let EVERY | LENGTH = id { NUMBER_DELAY } else { SAVE_DELAY };
         unsafe { SetTimer(window, SAVE_TIMER, delay, None) };
     }
 
@@ -557,7 +610,20 @@ impl Form {
             PAUSE => Change::PauseForApps(on),
             LONG => Change::LongBreaks(on),
             HOURS => Change::WorkingHours(on),
-            SOUND => Change::Sound(on),
+            CALLS => Change::HoldDuringCalls(on),
+            VIDEOS => Change::NoticeVideos(on),
+            QUIET => Change::HoldDuringDoNotDisturb(on),
+            EXERCISES => Change::Exercises(on),
+            BLINK => Change::BlinkReminders(on),
+            POSTURE => Change::PostureReminders(on),
+            HISTORY => Change::KeepHistory(on),
+            BLUR => Change::BackgroundPicture(String::new()),
+            NO_SOUND => Change::Sound(false),
+            WINDOWS_SOUND => {
+                self.change(window, Change::SoundFile(String::new()));
+                Change::Sound(true)
+            }
+            PLAY => return play(&self.store.settings().sound_file),
             STRICT => Change::Strict(on),
             UPDATES => Change::CheckForUpdates(on),
             LOGIN => {
@@ -572,6 +638,73 @@ impl Form {
             _ => return,
         };
         self.change(window, change);
+    }
+
+    /// Whether a radio button for an own file needs no dialog, because there is a file already.
+    fn has_file(&mut self, window: HWND, id: u16) -> bool {
+        let [picture, sound] = self.files.clone();
+        match id {
+            OWN_PICTURE if !picture.is_empty() => {
+                self.change(window, Change::BackgroundPicture(picture));
+                true
+            }
+            OWN_SOUND if !sound.is_empty() => {
+                self.change(window, Change::SoundFile(sound));
+                self.change(window, Change::Sound(true));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Uses a picture or a sound that the user picked.
+    fn use_file(&mut self, window: HWND, id: u16, file: &Path) {
+        if id == PICK_SOUND {
+            self.change(window, Change::SoundFile(file.to_string_lossy().into()));
+            self.change(window, Change::Sound(true));
+            return;
+        }
+        match picture::keep(file, self.store.path()) {
+            Ok(copy) => {
+                let text = copy.to_string_lossy().into();
+                if self.change(window, Change::BackgroundPicture(text)) {
+                    picture::forget_others(&copy);
+                }
+            }
+            Err(e) => {
+                self.show(window);
+                set_text(window, STATUS, &format!("That picture could not be used: {e}"));
+            }
+        }
+    }
+
+    fn use_keys(&mut self, window: HWND, id: u16, keys: Option<Shortcut>) {
+        let now = self.store.settings().shortcuts;
+        let (change, other) = match id {
+            PAUSE_KEYS => (Change::PauseShortcut(keys), now.take_break),
+            _ => (Change::TakeBreakShortcut(keys), now.pause),
+        };
+        if keys.is_some() && keys == other {
+            set_text(window, STATUS, "The other box already has those keys.");
+            return;
+        }
+        let current = if id == PAUSE_KEYS { now.pause } else { now.take_break };
+        if keys.is_some_and(|k| Some(k) != current && !system::is_free(k)) {
+            set_text(window, STATUS, "Another app already uses those keys. Try others.");
+            return;
+        }
+        self.change(window, change);
+    }
+
+    fn clear_history(&mut self, window: HWND) {
+        let result = std::fs::remove_file(history::path(self.store.path()));
+        self.show(window);
+        match result {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                set_text(window, STATUS, &format!("The history could not be deleted: {e}"));
+            }
+            _ => set_text(window, STATUS, "History deleted."),
+        }
     }
 
     fn tick_app(&mut self, window: HWND, index: usize, on: bool) {
@@ -591,7 +724,20 @@ impl Form {
     }
 }
 
-fn message_texts(s: &Settings) -> [&str; 6] {
+fn file_name(path: &str) -> String {
+    Path::new(path).file_name().unwrap_or_default().to_string_lossy().into()
+}
+
+fn play(file: &str) {
+    if file.is_empty() {
+        // SAFETY: no preconditions.
+        unsafe { MessageBeep(MB_ICONASTERISK) };
+    } else if let Ok(exe) = std::env::current_exe() {
+        let _ = Command::new(exe).args(["--play-sound", file]).spawn();
+    }
+}
+
+fn message_texts(s: &Settings) -> [&str; 8] {
     let m = &s.messages;
     [
         &m.short_title,
@@ -600,6 +746,8 @@ fn message_texts(s: &Settings) -> [&str; 6] {
         &m.long_title,
         &m.long_text,
         &m.long_reminder,
+        &m.blink,
+        &m.posture,
     ]
     .map(String::as_str)
 }
@@ -627,28 +775,10 @@ fn title_of_closed(file: &str) -> String {
 
 /// Lets the user pick a program. Windows follows shortcuts by itself.
 fn pick_program(window: HWND) -> Option<PathBuf> {
-    let mut file = [0u16; 1024];
-    let filter = wide("Apps and shortcuts\0*.exe;*.lnk\0");
-    let title = wide("Choose an app to pause for");
     let start = std::env::var("ProgramData").unwrap_or_default();
-    let start = wide(&format!(r"{start}\Microsoft\Windows\Start Menu\Programs"));
-    // SAFETY: every pointer outlives the call, and `nMaxFile` is the size of `file`.
-    unsafe {
-        let mut dialog: OPENFILENAMEW = zeroed();
-        dialog.lStructSize = size_of::<OPENFILENAMEW>() as u32;
-        dialog.hwndOwner = window;
-        dialog.lpstrFilter = filter.as_ptr();
-        dialog.lpstrFile = file.as_mut_ptr();
-        dialog.nMaxFile = file.len() as u32;
-        dialog.lpstrTitle = title.as_ptr();
-        dialog.lpstrInitialDir = start.as_ptr();
-        dialog.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_EXPLORER;
-        if GetOpenFileNameW(&mut dialog) == 0 {
-            return None;
-        }
-    }
-    let end = file.iter().position(|c| *c == 0).unwrap_or(file.len());
-    let program = PathBuf::from(String::from_utf16_lossy(&file[..end]));
+    let start = format!(r"{start}\Microsoft\Windows\Start Menu\Programs");
+    let title = "Choose an app to pause for";
+    let program = pick_file(window, title, "Apps and shortcuts\0*.exe;*.lnk\0", &start)?;
     let is_app = program.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
     let name = program.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     if is_app && !form::is_launcher(name) {
@@ -658,9 +788,271 @@ fn pick_program(window: HWND) -> Option<PathBuf> {
     None
 }
 
+/// Starts in the folder `start`, or where the user was last if it is empty.
+fn pick_file(window: HWND, title: &str, filter: &str, start: &str) -> Option<PathBuf> {
+    let mut file = [0u16; 1024];
+    let (title, filter, folder) = (wide(title), wide(filter), wide(start));
+    // SAFETY: every pointer outlives the call, and `nMaxFile` is the size of `file`.
+    unsafe {
+        let mut dialog: OPENFILENAMEW = zeroed();
+        dialog.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+        dialog.hwndOwner = window;
+        dialog.lpstrFilter = filter.as_ptr();
+        dialog.lpstrFile = file.as_mut_ptr();
+        dialog.nMaxFile = file.len() as u32;
+        dialog.lpstrTitle = title.as_ptr();
+        if !start.is_empty() {
+            dialog.lpstrInitialDir = folder.as_ptr();
+        }
+        dialog.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_EXPLORER;
+        if GetOpenFileNameW(&mut dialog) == 0 {
+            return None;
+        }
+    }
+    let end = file.iter().position(|c| *c == 0).unwrap_or(file.len());
+    Some(PathBuf::from(String::from_utf16_lossy(&file[..end])))
+}
+
+fn pick_picture_or_sound(window: HWND, id: u16) -> Option<PathBuf> {
+    match id {
+        PICK_SOUND => pick_file(window, "Choose a sound", "Sounds\0*.wav;*.mp3\0", ""),
+        _ => {
+            let kinds = "Pictures\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic;*.tif;*.tiff\0";
+            pick_file(window, "Choose a picture", kinds, "")
+        }
+    }
+}
+
+fn confirm(window: HWND, question: &str) -> bool {
+    let flags = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2;
+    // SAFETY: both strings end with a zero.
+    unsafe {
+        MessageBoxW(window, wide(question).as_ptr(), wide("eyeprotect").as_ptr(), flags) == IDYES
+    }
+}
+
+/// A text box that takes a shortcut instead of text.
+unsafe extern "system" fn record_keys(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if let WM_KEYDOWN | WM_SYSKEYDOWN = message {
+            let held = |key: VIRTUAL_KEY| GetKeyState(key.into()) < 0;
+            let key = match w as u16 {
+                VK_BACK | VK_DELETE => None,
+                // Closes the window, as everywhere.
+                VK_F4 if held(VK_MENU) && !held(VK_CONTROL) => {
+                    return DefWindowProcW(window, message, w, l);
+                }
+                k @ (0x30..=0x39 | 0x41..=0x5A) => Some(Key::Letter(char::from(k as u8))),
+                k @ VK_F1..=VK_F24 => Some(Key::Function((k - VK_F1 + 1) as u8)),
+                _ => return CallWindowProcW(TEXT_BOX.get(), window, message, w, l),
+            };
+            let keys = key.map(|key| Shortcut {
+                ctrl: held(VK_CONTROL),
+                alt: held(VK_MENU),
+                shift: held(VK_SHIFT),
+                win: held(VK_LWIN) || held(VK_RWIN),
+                key,
+            });
+            let parent = GetParent(window);
+            let id = GetDlgCtrlID(window) as u16;
+            if keys.is_none_or(|k| k.is_safe()) {
+                with_form(|f| f.use_keys(parent, id, keys));
+            } else {
+                set_text(parent, STATUS, "Other apps need those keys. Try two held keys and a letter, such as Ctrl+Alt+P.");
+            }
+            return 0;
+        }
+        // Windows would beep for the letters.
+        if let WM_CHAR | WM_SYSCHAR = message {
+            return 0;
+        }
+        CallWindowProcW(TEXT_BOX.get(), window, message, w, l)
+    }
+}
+
+/// Draws one name in the list of pages.
+unsafe fn draw_page_name(item: &DRAWITEMSTRUCT) {
+    let Some(name) = PAGES.get(item.itemID as usize) else { return };
+    let c = paint::palette();
+    let chosen = item.itemState & ODS_SELECTED != 0;
+    let focused = item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0;
+    let r = item.rcItem;
+    let (w, h) = (r.right - r.left, r.bottom - r.top - px(4));
+    // SAFETY: drawing on the surface that Windows gave.
+    unsafe {
+        paint::fill(item.hDC, &r, c.page);
+        if chosen {
+            let outline = if focused { c.accent } else { c.chosen };
+            let all = Shape { x: r.left, y: r.top, w, h, radius: px(5), color: outline };
+            let mark = Shape {
+                x: r.left + px(3),
+                y: r.top + (h - px(16)) / 2,
+                w: px(3),
+                h: px(16),
+                radius: px(3) / 2,
+                color: c.accent,
+            };
+            paint::shapes(item.hDC, c.page, &[all, all.inset(px(2).max(1), c.chosen), mark]);
+        }
+        let font = FONTS.get()[if chosen { HEADING } else { PLAIN }];
+        let area = RECT { left: r.left + px(16), bottom: r.top + h, ..r };
+        paint::text(item.hDC, name, font, c.text, area);
+    }
+}
+
+/// Draws the page behind the controls: cards, the lines between their rows, and text boxes.
+unsafe fn draw_page(window: HWND, dc: HDC) {
+    let c = paint::palette();
+    let (all, cards) = layout();
+    let open = |page: usize| page == OPEN_PAGE.get();
+    // SAFETY: drawing on the surface that Windows gave.
+    unsafe {
+        let mut area: RECT = zeroed();
+        GetClientRect(window, &mut area);
+        paint::fill(dc, &area, c.page);
+        for card in cards.iter().filter(|card| open(card.page)) {
+            let rows = card.shown(|id| is_ticked(window, id));
+            let edge = shape(card.place(&rows), 7, c.line);
+            paint::shapes(dc, c.page, &[edge, edge.inset(px(1).max(1), c.card)]);
+            let mut y = card.top;
+            for row in &rows[..rows.len() - 1] {
+                y += row;
+                let line = shape(card.place(&rows), 0, c.line).inset(px(1).max(1), c.line);
+                let top = px(y);
+                let line =
+                    RECT { left: line.x, top, right: line.x + line.w, bottom: top + px(1).max(1) };
+                paint::fill(dc, &line, c.line);
+            }
+        }
+        let focused = GetFocus();
+        for edit in all.iter().filter(|e| e.class == "EDIT" && open(e.page)) {
+            let here = GetDlgItem(window, edit.id.into()) == focused;
+            let edge = shape(frame_of(edit.place), 4, if here { c.accent } else { c.edge });
+            let width = if here { px(2) } else { px(1) };
+            paint::shapes(dc, c.card, &[edge, edge.inset(width.max(1), c.card)]);
+        }
+    }
+}
+
+/// The colours of a standard control, and the brush behind it.
+unsafe fn colors(dc: HDC, back: u32, text: Option<u32>) -> LRESULT {
+    // SAFETY: the surface came from Windows, which also owns the brush.
+    unsafe {
+        if let Some(text) = text {
+            SetTextColor(dc, text);
+            SetBkColor(dc, back);
+        }
+        SetDCBrushColor(dc, back);
+        GetStockObject(DC_BRUSH) as LRESULT
+    }
+}
+
+fn controls() -> Vec<Control> {
+    layout().0
+}
+
+fn shape((x, y, w, h): (i32, i32, i32, i32), radius: i32, color: u32) -> Shape {
+    // Both edges are rounded, not the size, so that neighbours meet.
+    let (left, top) = (px(x), px(y));
+    Shape { x: left, y: top, w: px(x + w) - left, h: px(y + h) - top, radius: px(radius), color }
+}
+
+/// The text box whose frame is at this point of the open page.
+fn edit_at(x: i32, y: i32) -> Option<u16> {
+    let here = |c: &Control| {
+        let s = shape(frame_of(c.place), 0, 0);
+        (s.x..s.x + s.w).contains(&x) && (s.y..s.y + s.h).contains(&y)
+    };
+    let (all, _) = layout();
+    let edit = |c: &&Control| c.class == "EDIT" && c.page == OPEN_PAGE.get() && here(c);
+    all.iter().find(edit).map(|c| c.id)
+}
+
+/// Draws switches, choices and sliders. Returns what Windows should still do itself.
+unsafe fn draw_control(draw: &NMCUSTOMDRAW) -> u32 {
+    let control = draw.hdr.hwndFrom;
+    let id = draw.hdr.idFrom as u16;
+    let c = paint::palette();
+    let r = draw.rc;
+    // SAFETY: the control belongs to this thread, and the surface came from Windows.
+    unsafe {
+        if let EVERY_BAR | LENGTH_BAR = id {
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            let part = Shape { x: r.left, y: r.top, w, h, radius: 0, color: c.edge };
+            match (draw.dwDrawStage, draw.dwItemSpec as u32) {
+                (CDDS_PREPAINT, _) => return CDRF_NOTIFYITEMDRAW,
+                (CDDS_ITEMPREPAINT, TBCD_CHANNEL) => {
+                    let h = px(4);
+                    let y = part.y + (part.h - h) / 2;
+                    let all = Shape { y, h, radius: h / 2, ..part };
+                    let mut thumb: RECT = zeroed();
+                    SendMessageW(control, TBM_GETTHUMBRECT, 0, &raw mut thumb as LPARAM);
+                    let w = (thumb.left + thumb.right) / 2 - part.x;
+                    paint::shapes(draw.hdc, c.card, &[all, Shape { w, color: c.accent, ..all }]);
+                }
+                (CDDS_ITEMPREPAINT, TBCD_THUMB) => {
+                    let size = w.min(h);
+                    let (x, y) = (part.x + (w - size) / 2, part.y + (h - size) / 2);
+                    let radius = size / 2;
+                    let knob = Shape { x, y, w: size, h: size, radius, color: c.accent };
+                    let mut list = vec![knob];
+                    if GetFocus() == control && paint::shows_focus(control) {
+                        list.push(knob.inset(px(4), c.on_accent));
+                    }
+                    paint::shapes(draw.hdc, c.card, &list);
+                }
+                _ => return CDRF_DODEFAULT,
+            }
+            return CDRF_SKIPDEFAULT;
+        }
+        let kind = GetWindowLongW(control, GWL_STYLE) & BS_TYPEMASK;
+        if draw.dwDrawStage != CDDS_PREPAINT
+            || !matches!(kind, BS_AUTOCHECKBOX | BS_AUTORADIOBUTTON)
+        {
+            return CDRF_DODEFAULT;
+        }
+        let look = Look {
+            on: SendMessageW(control, BM_GETCHECK, 0, 0) as u32 == BST_CHECKED,
+            enabled: IsWindowEnabled(control) != 0,
+            focus: GetFocus() == control && paint::shows_focus(control),
+        };
+        let mut words = [0u16; 256];
+        let length = GetWindowTextW(control, words.as_mut_ptr(), words.len() as i32);
+        let words = String::from_utf16_lossy(&words[..length as usize]);
+        let fonts = FONTS.get();
+        if kind == BS_AUTOCHECKBOX {
+            paint::switch(draw.hdc, r, &words, &look, (fonts[PLAIN], fonts[SMALL]), px);
+        } else {
+            paint::choice(draw.hdc, r, &words, &look, fonts[PLAIN], px);
+        }
+        CDRF_SKIPDEFAULT
+    }
+}
+
 unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let (id, code) = (w as u16, (w >> 16) as u32);
+    if message == WM_COMMAND && matches!(code, EN_SETFOCUS | EN_KILLFOCUS) {
+        // The frame of a text box shows the focus. Buttons and lists send other codes.
+        let edits = controls().into_iter().filter(|c| c.class == "EDIT" && c.id == id);
+        for edit in edits {
+            let s = shape(frame_of(edit.place), 0, 0);
+            let area = RECT { left: s.x, top: s.y, right: s.x + s.w, bottom: s.y + s.h };
+            // SAFETY: `window` belongs to this thread.
+            unsafe { InvalidateRect(window, &area, 1) };
+        }
+    }
     match message {
+        WM_LBUTTONDOWN => {
+            if let Some(id) = edit_at(l as i16 as i32, (l >> 16) as i16 as i32) {
+                // SAFETY: the box belongs to `window`.
+                unsafe { SetFocus(GetDlgItem(window, id.into())) };
+            }
+        }
+        WM_NOTIFY if unsafe { (*(l as *const NMHDR)).code } == NM_CUSTOMDRAW => {
+            // SAFETY: this message always comes with that structure. The list of apps sends a
+            // longer one, which starts the same way.
+            return unsafe { draw_control(&*(l as *const NMCUSTOMDRAW)) } as LRESULT;
+        }
         WM_COMMAND if FILLING.get() => {}
         WM_COMMAND => match (id, code) {
             // Esc
@@ -678,18 +1070,46 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
                     open_in_editor(window, &path);
                 }
             }
-            (EVERY | LENGTH | WORDS..HOLD, EN_CHANGE) => {
+            (NAV, LBN_SELCHANGE) => unsafe {
+                let page = send(window, NAV, LB_GETCURSEL, 0, 0);
+                turn_to(window, page.max(0) as usize);
+            },
+            // As above, no borrow is held while a dialog is open.
+            (PICK_PICTURE | PICK_SOUND | OWN_PICTURE | OWN_SOUND, BN_CLICKED) => {
+                let button = match id {
+                    OWN_PICTURE => PICK_PICTURE,
+                    OWN_SOUND => PICK_SOUND,
+                    _ => id,
+                };
+                if with_form(|f| f.has_file(window, id)) != Some(false) {
+                    return 0;
+                }
+                // Windows clicks an empty radio button whenever it gets the focus, which would
+                // open the dialog again after Cancel.
+                // SAFETY: the button belongs to `window`.
+                unsafe { SetFocus(GetDlgItem(window, button.into())) };
+                match pick_picture_or_sound(window, button) {
+                    Some(file) => with_form(|f| f.use_file(window, button, &file)),
+                    None => with_form(|f| f.show(window)),
+                };
+            }
+            (CLEAR_HISTORY, BN_CLICKED) => {
+                if confirm(window, "Delete the history of your breaks?") {
+                    with_form(|f| f.clear_history(window));
+                }
+            }
+            (_, EN_CHANGE) if is_edited(id) => {
                 with_form(|f| {
                     if let EVERY | LENGTH = id {
                         let bar = if id == EVERY { EVERY_BAR } else { LENGTH_BAR };
                         if let Ok(value) = text_of(window, id).parse() {
-                            unsafe { send(window, bar, TBM_SETPOS, 1, value) };
+                            unsafe { move_bar(window, bar, value) };
                         }
                     }
                     f.edited(window, id);
                 });
             }
-            (EVERY | LENGTH | WORDS..HOLD, EN_KILLFOCUS) => {
+            (_, EN_KILLFOCUS) if is_edited(id) => {
                 with_form(|f| f.save_pending(window, true));
             }
             (_, BN_CLICKED) => {
@@ -701,6 +1121,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
             with_form(|f| unsafe {
                 let bar = GetDlgCtrlID(l as HWND) as u16;
                 let value = SendMessageW(l as HWND, TBM_GETPOS, 0, 0);
+                InvalidateRect(l as HWND, null_mut(), 1);
                 let id = if bar == EVERY_BAR { EVERY } else { LENGTH };
                 set_text(window, id, &value.to_string());
                 f.edited(window, id);
@@ -744,10 +1165,25 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
             with_form(|f| f.save_pending(window, true));
             return unsafe { DefWindowProcW(window, message, w, l) };
         }
-        WM_CTLCOLORSTATIC => unsafe {
-            SetTextColor(w as HDC, GetSysColor(COLOR_WINDOWTEXT));
-            SetBkColor(w as HDC, GetSysColor(COLOR_WINDOW));
-            return GetSysColorBrush(COLOR_WINDOW) as LRESULT;
+        WM_ERASEBKGND => {
+            // SAFETY: the surface came from Windows.
+            unsafe { draw_page(window, w as HDC) };
+            return 1;
+        }
+        WM_CTLCOLORLISTBOX => return unsafe { colors(w as HDC, paint::palette().page, None) },
+        WM_DRAWITEM => unsafe {
+            draw_page_name(&*(l as *const DRAWITEMSTRUCT));
+            return 1;
+        },
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => unsafe {
+            let c = paint::palette();
+            let control = l as HWND;
+            let id = GetDlgCtrlID(control) as u16;
+            let font = GetWindowLongPtrW(control, GWLP_USERDATA) as usize;
+            let on_page = matches!(font, TITLE | HEADING) || matches!(id, STATUS | CLEAR_HISTORY);
+            let muted = font == SMALL || id == STATUS && text_of(window, STATUS) == SAVED;
+            let text = if muted { c.muted } else { c.text };
+            return colors(w as HDC, if on_page { c.page } else { c.card }, Some(text));
         },
         WM_DPICHANGED => unsafe { arrange(window, id.into(), Some(*(l as *const RECT))) },
         WM_CLOSE => unsafe {
@@ -778,25 +1214,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn controls_stay_inside_and_apart() {
+    fn every_page_has_controls_and_words_match_their_boxes() {
         let all = controls();
-        for (n, a) in all.iter().enumerate() {
-            let (x, y, w, h) = a.place;
-            assert!(x >= 0 && y >= 0 && x + w <= SIZE.0 && y + h <= SIZE.1, "{}", a.text);
-            for b in &all[n + 1..] {
-                let (bx, by, bw, bh) = b.place;
-                let apart = x + w <= bx || bx + bw <= x || y + h <= by || by + bh <= y;
-                assert!(apart, "{} {} touches {} {}", a.id, a.text, b.id, b.text);
-            }
+        for page in 0..PAGES.len() {
+            assert!(all.iter().any(|c| c.page == page && c.id != NOTE), "{page}");
         }
-    }
-
-    #[test]
-    fn ids_are_unique() {
-        let mut ids: Vec<_> = controls().iter().map(|c| c.id).filter(|id| *id != NOTE).collect();
-        let count = ids.len();
-        ids.sort();
-        ids.dedup();
-        assert_eq!((ids.len(), count), (24, 24));
+        let boxes = all.iter().filter(|c| (WORDS..HOLD).contains(&c.id)).count();
+        assert_eq!((boxes, message_texts(&Settings::default()).len()), (8, MESSAGES.len()));
     }
 }

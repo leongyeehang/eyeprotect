@@ -1,6 +1,8 @@
 pub mod app;
 pub mod break_screen;
 pub mod cli;
+pub mod control;
+pub mod history;
 pub mod menu;
 pub mod platform;
 pub mod settings_form;

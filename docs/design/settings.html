@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>eyeprotect settings mockup</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:32px;background:#c9d6de;color:#1b1b1b;font:14px/1.4 "Segoe UI",sans-serif}
+.win{width:760px;height:540px;margin:0 auto;background:#fff;border:1px solid #8fa3b0;border-radius:8px;overflow:hidden;box-shadow:0 14px 40px #17304440;display:grid;grid-template:32px 1fr/190px 1fr}
+.bar{grid-column:1/3;background:#f3f3f3;padding:6px 12px;font-size:12px}
+nav{background:#eef3f5;padding:14px 10px}
+nav button{display:block;width:100%;text-align:left;font:inherit;border:0;background:none;border-radius:5px;padding:8px 12px;margin-bottom:3px;cursor:pointer}
+nav button:hover{background:#dfe8ec}nav button[aria-current=true]{background:#2c4860;color:#fff}
+main{position:relative;padding:20px 28px}
+section{display:none}section.on{display:block}
+h2{font-size:19px;font-weight:600;margin:0 0 14px}h3{font-size:14px;font-weight:600;margin:20px 0 6px}
+.r{display:flex;align-items:center;gap:10px;min-height:34px}.r>span:first-child{width:160px}
+label{display:flex;gap:9px;align-items:center;min-height:32px}
+input{font:inherit;accent-color:#2c4860}input[type=text]{border:1px solid #9aa9b3;border-radius:3px;padding:3px 7px;flex:1;height:27px}
+input.n{flex:none;width:54px;text-align:right}input[type=range]{width:150px}
+.push{font:inherit;padding:4px 14px;border:1px solid #b9c4cb;border-radius:4px;background:#fbfbfb;height:30px}
+small{display:block;font-size:12.5px;color:#5a6871;margin:-2px 0 6px 23px}
+.list{border:1px solid #9aa9b3;margin:4px 0 8px 23px;padding:4px 9px;height:100px;overflow:auto}.list label{min-height:25px}
+.foot{position:absolute;left:28px;right:28px;bottom:14px;display:flex;justify-content:space-between;align-items:center;color:#5a6871}
+</style></head><body><div class="win"><div class="bar">eyeprotect settings</div>
+<nav></nav><main>
+<section data-name="Breaks"><h2>Breaks</h2>
+<div class="r"><span>Take a break every</span><input type="range" value="16"><input class="n" type="text" value="20">minutes</div>
+<div class="r"><span>Rest for</span><input type="range" value="8"><input class="n" type="text" value="20">seconds</div>
+<div class="r"><span>Show it as</span><label><input type="radio" name="s" checked>Full screen</label><label><input type="radio" name="s">Popup</label></div>
+<div class="r"><span>Snooze the same break</span><input class="n" type="text" value="0">times at most (0 = no limit)</div>
+<label><input type="checkbox">Strict mode: hide Snooze and Skip</label>
+<label><input type="checkbox">Long breaks: 5 minutes after every 60 minutes of work</label>
+<label style="margin-left:23px"><input type="checkbox">Guide me through eye exercises in long breaks</label>
+<label><input type="checkbox">Only during working hours (09:00 to 17:30)</label></section>
+<section data-name="When to wait"><h2>When to wait</h2>
+<label><input type="checkbox" checked>Wait while something is fullscreen</label>
+<label><input type="checkbox">Wait while I am on a call</label><small>Asks Windows whether an app is using the microphone. Never listens.</small>
+<label><input type="checkbox">Notice when I am watching a video</label><small>So you are not counted as away.</small>
+<label><input type="checkbox">Wait while Do Not Disturb is on</label>
+<label><input type="checkbox" checked>Pause while I use certain apps</label>
+<div class="list"><label><input type="checkbox">File Explorer</label><label><input type="checkbox" checked>Steam</label><label><input type="checkbox">Visual Studio Code</label></div>
+<button class="push" style="margin-left:23px">Add another app…</button></section>
+<section data-name="Reminders"><h2>Reminders</h2><p style="margin:0 0 8px">Small notes between breaks. They disappear by themselves.</p>
+<div class="r"><label style="width:190px"><input type="checkbox" checked>Remind me to blink</label>every<input class="n" type="text" value="5">minutes</div>
+<div class="r"><label style="width:190px"><input type="checkbox">Remind me to sit up</label>every<input class="n" type="text" value="30">minutes</div>
+<h3>Keyboard shortcuts</h3><p style="margin:0 0 6px">Click a box and press the keys. Press Backspace for none.</p>
+<div class="r"><span>Pause or resume</span><input type="text" value="Ctrl+Alt+P" style="flex:none;width:190px"></div>
+<div class="r"><span>Take a break now</span><input type="text" value="None" style="flex:none;width:190px"></div></section>
+<section data-name="Words"><h2>Words</h2><h3 style="margin-top:0">Short breaks</h3>
+<div class="r"><span>First line</span><input type="text" value="Look at something 20 feet (6 m) away"></div><div class="r"><span>Second line</span><input type="text" value="Blink slowly"></div><div class="r"><span>Reminder 10 s before</span><input type="text" value="Eye break in 10 seconds"></div>
+<h3>Long breaks</h3><div class="r"><span>First line</span><input type="text" value="Stand up and rest your eyes"></div><div class="r"><span>Second line</span><input type="text" value="Blink slowly"></div><div class="r"><span>Reminder 10 s before</span><input type="text" value="Long break in 10 seconds"></div>
+<h3>Small notes</h3><div class="r"><span>Blink</span><input type="text" value="Blink a few times"></div><div class="r"><span>Posture</span><input type="text" value="Sit up and relax your shoulders"></div></section>
+<section data-name="Look and sound"><h2>Look and sound</h2><h3 style="margin-top:0">Behind a full screen break</h3>
+<label><input type="radio" name="b" checked>My screen, blurred</label><label><input type="radio" name="b">My own picture</label>
+<div class="r" style="margin-left:23px"><button class="push">Choose picture…</button>mountains.jpg</div>
+<h3>When a break ends</h3><label><input type="radio" name="e" checked>No sound</label><label><input type="radio" name="e">Windows sound</label><label><input type="radio" name="e">My own sound</label>
+<div class="r" style="margin-left:23px"><button class="push">Choose sound…</button><button class="push">Play</button>bell.wav</div></section>
+<section data-name="History"><h2>History</h2><label><input type="checkbox" checked>Keep a history of my breaks</label><small>Stays on this PC and is never sent anywhere.</small>
+<h3>Last 7 days</h3><div class="r"><span>Breaks taken</span>86</div><div class="r"><span>Skipped</span>9</div><div class="r"><span>Snoozed</span>14</div>
+<button class="push" style="margin-top:14px">Delete history</button></section>
+<section data-name="General"><h2>General</h2><label><input type="checkbox" checked>Start when I sign in</label><label><input type="checkbox" checked>Check for updates once a day</label>
+<h3>For technical users</h3><p style="margin:0 0 6px">Programs or scripts to run. Leave empty for none.</p>
+<div class="r"><span>When a break starts</span><input type="text"></div><div class="r"><span>When a break ends</span><input type="text"></div>
+<button class="push" style="margin-top:14px">Open settings file</button></section>
+<div class="foot">Changes are saved as you make them.</div></main></div>
+<script>
+const nav=document.querySelector('nav'),all=[...document.querySelectorAll('section')];
+const show=n=>all.forEach((s,i)=>{s.classList.toggle('on',i===n);nav.children[i].setAttribute('aria-current',i===n)});
+all.forEach((s,i)=>{const b=document.createElement('button');b.textContent=s.dataset.name;b.onclick=()=>show(i);nav.append(b)});
+show(Math.max(0,Math.min(all.length-1,+location.hash.slice(1)||0)));
+</script></body></html>

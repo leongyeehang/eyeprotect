@@ -15,6 +15,13 @@ pub struct Inputs {
     pub fullscreen: bool,
     /// An app the user chose to pause for is in front.
     pub pause_app: bool,
+    /// An app is using the microphone, and the user wants to wait for that. Only has to be
+    /// right when `break_is_near`.
+    pub call: bool,
+    /// Do Not Disturb is on, and the user wants to wait for that.
+    pub quiet: bool,
+    /// A video is playing, so nobody needs to touch anything to be there.
+    pub watching: bool,
     pub local: LocalTime,
 }
 
@@ -41,9 +48,9 @@ pub enum State {
     Break {
         kind: BreakKind,
     },
-    /// A break is due, but a fullscreen app is active.
+    /// A break is due, but a fullscreen app, a call or Do Not Disturb is active.
     Held,
-    /// The fullscreen app just closed.
+    /// What held the break just ended.
     Cooldown {
         until: Duration,
     },
@@ -69,9 +76,30 @@ pub enum Command {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Effect {
-    Warn { kind: BreakKind },
-    StartBreak { kind: BreakKind, length: Duration, strict: bool },
+    Warn {
+        kind: BreakKind,
+    },
+    StartBreak {
+        kind: BreakKind,
+        length: Duration,
+        strict: bool,
+        snooze: bool,
+    },
+    /// A small reminder between breaks.
+    Nudge(Nudge),
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Nudge {
+    Posture,
+    Blink,
+}
+
+/// The more seldom one comes first when both are due.
+const NUDGES: [Nudge; 2] = [Nudge::Posture, Nudge::Blink];
+
+/// Small reminders keep this far from breaks and from each other.
+pub const NUDGE_SPACE: Duration = Duration::from_secs(60);
 
 pub struct Engine {
     settings: Settings,
@@ -83,6 +111,10 @@ pub struct Engine {
     long_worked: Duration,
     /// The kind of break that was snoozed, if one was.
     snoozed: Option<BreakKind>,
+    /// How often the break that is due was snoozed.
+    snoozes: u32,
+    /// Work since each small reminder, in the order of `NUDGES`.
+    nudged: [Duration; 2],
     /// The pause that applies once the current break ends.
     interrupted_pause: Option<State>,
 }
@@ -96,12 +128,19 @@ impl Engine {
             worked: Duration::ZERO,
             long_worked: Duration::ZERO,
             snoozed: None,
+            snoozes: 0,
+            nudged: [Duration::ZERO; 2],
             interrupted_pause: None,
         }
     }
 
     pub fn state(&self) -> State {
         self.state
+    }
+
+    /// Whether breaks are off, or will be once the current break ends.
+    pub fn is_paused(&self) -> bool {
+        matches!(self.state, State::Paused { .. }) || self.interrupted_pause.is_some()
     }
 
     pub fn settings(&self) -> &Settings {
@@ -120,13 +159,34 @@ impl Engine {
     /// How long the caller may wait before the next `tick`.
     pub fn next_check(&self) -> Duration {
         let deadline = match self.state {
-            State::Working => self.remaining().saturating_sub(WARNING),
+            State::Working => {
+                let due = self.remaining().saturating_sub(WARNING);
+                // One that is overdue is waiting for something else to end.
+                let nudges = NUDGES.iter().filter_map(|n| self.until_nudge(*n));
+                nudges.filter(|left| !left.is_zero()).fold(due, Duration::min)
+            }
             State::Warning { until, .. }
             | State::Cooldown { until }
             | State::Paused { until: Some(until) } => until.saturating_sub(self.last),
             _ => CHECK_EVERY,
         };
         deadline.min(CHECK_EVERY)
+    }
+
+    /// Whether the break that is due may be snoozed once more.
+    pub fn can_snooze(&self) -> bool {
+        let limit = self.settings.snooze_limit;
+        !self.settings.strict && (limit == 0 || self.snoozes < limit)
+    }
+
+    /// Whether the next tick may warn about a break or start one.
+    pub fn break_is_near(&self, now: Duration) -> bool {
+        match self.state {
+            State::Working => self.remaining() <= now.saturating_sub(self.last) + WARNING,
+            State::Warning { until, .. } | State::Cooldown { until } => now >= until,
+            State::Held => true,
+            _ => false,
+        }
     }
 
     pub fn tick(&mut self, i: &Inputs) -> Option<Effect> {
@@ -162,9 +222,10 @@ impl Engine {
             self.state = State::Working;
             return None;
         }
-        // Someone watching or presenting in fullscreen is present without touching anything.
-        let hold = self.settings.hold_during_fullscreen && i.fullscreen;
-        if !hold && i.idle >= AWAY_AFTER {
+        // Someone watching or presenting is present without touching anything.
+        let presenting = self.settings.hold_during_fullscreen && i.fullscreen;
+        let hold = presenting || i.call || i.quiet;
+        if !presenting && !i.call && !i.watching && i.idle >= AWAY_AFTER {
             self.start_fresh(State::Away);
             return None;
         }
@@ -175,6 +236,9 @@ impl Engine {
 
         self.worked += gap;
         self.long_worked += gap;
+        for nudged in &mut self.nudged {
+            *nudged += gap;
+        }
         match self.state {
             State::Working if self.remaining() <= WARNING => {
                 if hold {
@@ -183,6 +247,7 @@ impl Engine {
                 }
                 self.warn()
             }
+            State::Working if !hold => self.nudge(),
             State::Warning { .. } | State::Cooldown { .. } if hold => {
                 self.state = State::Held;
                 None
@@ -231,12 +296,13 @@ impl Engine {
                     self.last = i.now;
                     self.state = State::Working;
                 }
+                self.interrupted_pause = None;
                 None
             }
             Command::SetSettings(settings) => {
                 self.settings = *settings;
                 match self.state {
-                    State::Held if !self.settings.hold_during_fullscreen => {
+                    State::Held if !self.settings.hold_during_fullscreen && !i.quiet && !i.call => {
                         self.last = i.now;
                         self.warn()
                     }
@@ -252,12 +318,37 @@ impl Engine {
         }
     }
 
+    fn until_nudge(&self, nudge: Nudge) -> Option<Duration> {
+        let reminders = match nudge {
+            Nudge::Posture => &self.settings.posture_reminders,
+            Nudge::Blink => &self.settings.blink_reminders,
+        };
+        let left = reminders.every.saturating_sub(self.nudged[nudge as usize]);
+        reminders.enabled.then_some(left)
+    }
+
+    /// The small reminder that is due, unless a break is about to do its work.
+    fn nudge(&mut self) -> Option<Effect> {
+        if self.remaining() <= NUDGE_SPACE {
+            return None;
+        }
+        let due = NUDGES.into_iter().find(|n| self.until_nudge(*n) == Some(Duration::ZERO))?;
+        self.nudged[due as usize] = Duration::ZERO;
+        for other in NUDGES.into_iter().filter(|n| *n != due) {
+            if let Some(short) = self.until_nudge(other).and_then(|l| NUDGE_SPACE.checked_sub(l)) {
+                let nudged = &mut self.nudged[other as usize];
+                *nudged = nudged.saturating_sub(short);
+            }
+        }
+        Some(Effect::Nudge(due))
+    }
+
     fn remaining(&self) -> Duration {
         let target = if self.snoozed.is_some() { SNOOZE } else { self.settings.break_every };
         target.saturating_sub(self.worked)
     }
 
-    fn due_kind(&self) -> BreakKind {
+    pub fn due_kind(&self) -> BreakKind {
         let long = &self.settings.long_breaks;
         let due = long.enabled && self.long_worked + WARNING >= long.after;
         if due || self.snoozed == Some(BreakKind::Long) {
@@ -279,7 +370,12 @@ impl Engine {
             BreakKind::Short => self.settings.break_length,
             BreakKind::Long => self.settings.long_breaks.length,
         };
-        Some(Effect::StartBreak { kind, length, strict: self.settings.strict })
+        Some(Effect::StartBreak {
+            kind,
+            length,
+            strict: self.settings.strict,
+            snooze: self.can_snooze(),
+        })
     }
 
     /// Snooze or skip from the tray, before the break screen appears.
@@ -289,7 +385,8 @@ impl Engine {
             State::Held | State::Cooldown { .. } => self.due_kind(),
             _ => return None,
         };
-        if !self.settings.strict {
+        let allowed = !self.settings.strict && (outcome != Outcome::Snoozed || self.can_snooze());
+        if allowed {
             self.finish(kind, outcome, now);
             self.state = State::Working;
         }
@@ -300,8 +397,11 @@ impl Engine {
         self.last = now;
         self.worked = Duration::ZERO;
         self.snoozed = (outcome == Outcome::Snoozed).then_some(kind);
+        self.snoozes = if self.snoozed.is_some() { self.snoozes + 1 } else { 0 };
+        self.nudged[Nudge::Blink as usize] = Duration::ZERO;
         if kind == BreakKind::Long && outcome != Outcome::Snoozed {
             self.long_worked = Duration::ZERO;
+            self.nudged[Nudge::Posture as usize] = Duration::ZERO;
         }
     }
 
@@ -310,5 +410,7 @@ impl Engine {
         self.worked = Duration::ZERO;
         self.long_worked = Duration::ZERO;
         self.snoozed = None;
+        self.snoozes = 0;
+        self.nudged = [Duration::ZERO; 2];
     }
 }

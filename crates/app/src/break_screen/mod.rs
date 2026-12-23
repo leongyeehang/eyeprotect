@@ -5,6 +5,7 @@ pub mod blink;
 pub mod blur;
 pub mod draw;
 pub mod fade;
+pub mod guide;
 pub mod model;
 pub mod text;
 
@@ -50,7 +51,7 @@ fn show(args: BreakArgs) -> Result<Outcome, Error> {
     let event_loop = EventLoop::new()?;
     let mut screen = Screen {
         model: Model::new(&args),
-        fonts: Fonts::for_text(&format!("{}{}", args.title, args.text)),
+        fonts: Fonts::for_text(&format!("{}{}{}", args.title, args.text, guide::words())),
         args,
         animate: backdrop::animations_enabled(),
         start: Instant::now(),
@@ -87,6 +88,17 @@ struct Shown {
     seconds_left: u64,
     hold_progress: f32,
     eye_open: f32,
+    guide: Option<guide::Step>,
+}
+
+impl Shown {
+    fn step(&self) -> Option<usize> {
+        self.guide.map(|g| g.number)
+    }
+
+    fn gaze(&self) -> (f32, f32) {
+        self.guide.map_or((0.0, 0.0), |g| g.gaze)
+    }
 }
 
 struct Screen {
@@ -107,7 +119,7 @@ impl Screen {
         let popup = self.args.style == BreakStyle::Popup;
         let mut places = vec![];
         if popup {
-            places.push(popup_place(el)?);
+            places.push(popup_place(el, if self.args.note { draw::NOTE } else { draw::POPUP })?);
         } else {
             let primary = el.primary_monitor();
             let mut monitors: Vec<_> = el.available_monitors().collect();
@@ -118,8 +130,16 @@ impl Screen {
         let backgrounds: Vec<_> = places
             .iter()
             .map(|(at, size)| {
-                let copy = (!popup).then(|| backdrop::capture(at.x, at.y, size.width, size.height));
-                copy.flatten().map(|image| blur::blurred(&image))
+                if popup {
+                    return None;
+                }
+                // A picture that is gone or broken falls back to the blur.
+                backdrop::picture(&self.args.picture, size.width, size.height)
+                    .map(blur::tinted)
+                    .or_else(|| {
+                        let copy = backdrop::capture(at.x, at.y, size.width, size.height);
+                        copy.map(|image| blur::blurred(&image))
+                    })
             })
             .collect();
 
@@ -156,6 +176,9 @@ impl Screen {
                 backdrop::round_corners(&pane.window);
             }
             backdrop::show_transparent(&pane.window, n == 0 && !popup);
+            if self.args.note {
+                backdrop::let_clicks_through(&pane.window);
+            }
         }
         Ok(())
     }
@@ -171,7 +194,9 @@ impl Screen {
     fn press(&mut self, index: usize) {
         let pane = &self.panes[index];
         let size = pane.window.inner_size();
-        let view = view(&self.args, &self.fonts, self.shown(self.start.elapsed()), None);
+        let shown = self.shown(self.start.elapsed());
+        let step = shown.guide.map(|g| g.text());
+        let view = view(&self.args, &self.fonts, shown, step.as_deref(), None);
         let hit = draw::buttons(size.width, size.height, &view)
             .into_iter()
             .find(|(_, rect)| rect.contains(pane.cursor.0, pane.cursor.1));
@@ -184,10 +209,14 @@ impl Screen {
     }
 
     fn shown(&self, now: Duration) -> Shown {
+        let step = || guide::Step::at(now, self.args.length, self.animate);
+        let guide = self.args.guide.then(step);
+        let open = guide.and_then(|g| g.open);
         Shown {
             seconds_left: self.model.seconds_left(now),
             hold_progress: self.model.hold_progress(now),
-            eye_open: blink::openness(now, self.animate),
+            eye_open: open.unwrap_or_else(|| blink::openness(now, self.animate)),
+            guide,
         }
     }
 
@@ -197,25 +226,40 @@ impl Screen {
         let (Some(w), Some(h)) = (NonZeroU32::new(width), NonZeroU32::new(height)) else {
             return Ok(());
         };
-        let view = view(&self.args, &self.fonts, shown, pane.background.as_ref());
+        let step = shown.guide.map(|g| g.text());
+        let background = pane.background.as_ref();
+        let view = view(&self.args, &self.fonts, shown, step.as_deref(), background);
         pane.surface.resize(w, h)?;
         let mut buffer = pane.surface.buffer_mut()?;
+        // Copying a whole 4K screen for every movement of the eye would be most of the work.
+        let mut areas = vec![];
         match pane.painted {
             // The buffer still holds the last picture.
-            Some(old) if buffer.age() == 1 => {
+            Some(old) if buffer.age() == 1 && old.step() == shown.step() => {
+                let lids = old.eye_open != shown.eye_open;
                 for (part, changed) in [
-                    (Part::Eye, old.eye_open != shown.eye_open),
+                    (Part::Eye, lids),
+                    (Part::Iris { from: old.gaze() }, !lids && old.gaze() != shown.gaze()),
                     (Part::Countdown, old.seconds_left != shown.seconds_left),
                     (Part::Hold, old.hold_progress != shown.hold_progress),
                 ] {
                     if changed {
-                        draw::draw(&mut buffer, width, height, &view, part);
+                        areas.push(draw::draw(&mut buffer, width, height, &view, part));
                     }
                 }
             }
-            _ => draw::draw(&mut buffer, width, height, &view, Part::All),
+            _ => areas.push(draw::draw(&mut buffer, width, height, &view, Part::All)),
         }
-        buffer.present()?;
+        let damage = |c: draw::Clip| {
+            Some(softbuffer::Rect {
+                x: c.left as u32,
+                y: c.top as u32,
+                width: NonZeroU32::new((c.right - c.left) as u32)?,
+                height: NonZeroU32::new((c.bottom - c.top) as u32)?,
+            })
+        };
+        let areas: Vec<_> = areas.into_iter().filter_map(damage).collect();
+        buffer.present_with_damage(&areas)?;
         pane.painted = Some(shown);
         Ok(())
     }
@@ -260,7 +304,13 @@ impl Screen {
         } else {
             let next_second = Duration::from_secs(shown.seconds_left.saturating_sub(1));
             let countdown = self.args.length.saturating_sub(next_second).saturating_sub(now);
-            countdown.min(blink::still_for(now, self.animate).unwrap_or(BLINK_FRAME))
+            let blink = blink::still_for(now, self.animate);
+            let still = match shown.guide {
+                Some(g) if g.open.is_some() => g.still_for(now, self.args.length),
+                Some(g) => blink.min(g.still_for(now, self.args.length)),
+                None => blink,
+            };
+            countdown.min(still.unwrap_or(BLINK_FRAME))
         })
     }
 
@@ -274,23 +324,30 @@ fn view<'a>(
     args: &'a BreakArgs,
     fonts: &'a Fonts,
     shown: Shown,
+    step: Option<&'a str>,
     background: Option<&'a Image>,
 ) -> View<'a> {
     View {
         background,
         fonts,
-        title: &args.title,
-        text: &args.text,
+        title: shown.guide.map_or(&args.title, |g| g.title()),
+        text: step.unwrap_or(&args.text),
         popup: args.style == BreakStyle::Popup,
         strict: args.strict,
+        snooze: args.snooze,
+        note: args.note,
         seconds_left: shown.seconds_left,
         hold_progress: shown.hold_progress,
         eye_open: shown.eye_open,
+        gaze: shown.gaze(),
     }
 }
 
 /// The bottom-right corner of the main monitor, clear of the taskbar.
-fn popup_place(el: &ActiveEventLoop) -> Result<(PhysicalPosition<i32>, PhysicalSize<u32>), Error> {
+fn popup_place(
+    el: &ActiveEventLoop,
+    (width, height): (f32, f32),
+) -> Result<(PhysicalPosition<i32>, PhysicalSize<u32>), Error> {
     let monitor = el
         .primary_monitor()
         .or_else(|| el.available_monitors().next())
@@ -300,10 +357,8 @@ fn popup_place(el: &ActiveEventLoop) -> Result<(PhysicalPosition<i32>, PhysicalS
         let (at, size) = (monitor.position(), monitor.size());
         (at.x, at.y, size.width as i32, size.height as i32)
     });
-    let size = PhysicalSize::new(
-        (f64::from(draw::POPUP.0) * scale) as u32,
-        (f64::from(draw::POPUP.1) * scale) as u32,
-    );
+    let size =
+        PhysicalSize::new((f64::from(width) * scale) as u32, (f64::from(height) * scale) as u32);
     let margin = (POPUP_MARGIN * scale) as i32;
     let at = PhysicalPosition::new(
         x + w - size.width as i32 - margin,

@@ -1,16 +1,20 @@
 //! Answers from Windows: clock, idle time, fullscreen state and the break process.
-use super::{apps, login, tray::Tray, WM_BREAK_EXITED, WM_UPDATE_CHECKED};
+use super::{apps, busy, login, tray::Tray, WM_BREAK_EXITED, WM_UPDATE_CHECKED};
 use crate::{
     cli::to_args,
     platform::{BreakArgs, System},
     update::Answer,
 };
-use eyeprotect_core::hours::LocalTime;
+use eyeprotect_core::{
+    hours::LocalTime,
+    settings::Shortcuts,
+    shortcut::{Key, Shortcut},
+};
 use std::{
     ffi::c_void,
     io,
     mem::size_of,
-    os::windows::io::AsRawHandle,
+    os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command},
     ptr::null_mut,
@@ -44,6 +48,34 @@ pub fn is_hold_state(q: QUERY_USER_NOTIFICATION_STATE) -> bool {
 /// Windows counts weekdays from Sunday.
 pub fn local_time_from(day_of_week: u16, hour: u16, minute: u16) -> LocalTime {
     LocalTime { weekday: ((day_of_week + 6) % 7) as u8, minute: hour * 60 + minute }
+}
+
+/// The numbers that Windows sends back when the keys are pressed.
+pub const PAUSE_SHORTCUT: i32 = 1;
+pub const BREAK_SHORTCUT: i32 = 2;
+
+fn held(s: Shortcut) -> HOT_KEY_MODIFIERS {
+    let flags = [(s.ctrl, MOD_CONTROL), (s.alt, MOD_ALT), (s.shift, MOD_SHIFT), (s.win, MOD_WIN)];
+    flags.iter().filter(|f| f.0).fold(MOD_NOREPEAT, |all, f| all | f.1)
+}
+
+/// Windows numbers letters and digits like their characters.
+fn key(s: Shortcut) -> u32 {
+    match s.key {
+        Key::Letter(c) => c.into(),
+        Key::Function(n) => u32::from(VK_F1) + u32::from(n) - 1,
+    }
+}
+
+/// Whether no app has taken these keys, this one included.
+pub fn is_free(s: Shortcut) -> bool {
+    const TEST: i32 = 3;
+    // SAFETY: without a window, the keys belong to this thread, and only until the next line.
+    unsafe {
+        let free = RegisterHotKey(null_mut(), TEST, held(s), key(s)) != 0;
+        UnregisterHotKey(null_mut(), TEST);
+        free
+    }
 }
 
 /// A helper process, and the wait that reports when it closes.
@@ -105,7 +137,8 @@ pub struct WindowsSystem {
 
 impl WindowsSystem {
     pub fn new(window: HWND) -> WindowsSystem {
-        WindowsSystem { window, tray: Tray::new(window), running: None, checking: None }
+        let tray = Tray::new(window);
+        WindowsSystem { window, tray, running: None, checking: None }
     }
 
     /// The answer of the update helper, once it has closed.
@@ -160,6 +193,18 @@ impl System for WindowsSystem {
         result == S_OK && is_hold_state(state)
     }
 
+    fn calling_app(&self) -> Option<PathBuf> {
+        busy::ask_for_call().and_then(apps::path_of)
+    }
+
+    fn video_playing(&self) -> bool {
+        busy::ask_for_video()
+    }
+
+    fn do_not_disturb(&self) -> bool {
+        busy::do_not_disturb()
+    }
+
     fn local_time(&self) -> LocalTime {
         // SAFETY: SYSTEMTIME is plain numbers, filled in by the call.
         let t = unsafe {
@@ -182,14 +227,58 @@ impl System for WindowsSystem {
         self.tray.notify(text);
     }
 
-    fn play_sound(&mut self) {
-        // SAFETY: no preconditions.
-        unsafe { MessageBeep(MB_ICONASTERISK) };
+    fn play_sound(&mut self, file: &str) {
+        if file.is_empty() {
+            // SAFETY: no preconditions.
+            unsafe { MessageBeep(MB_ICONASTERISK) };
+        } else if let Ok(exe) = std::env::current_exe() {
+            // The libraries for sound files would stay in memory here.
+            let _ = Command::new(exe).args(["--play-sound", file]).spawn();
+        }
+    }
+
+    fn run_script(&mut self, line: &str, about: &[(&str, &str)]) -> io::Result<()> {
+        let shell = std::env::var_os("ComSpec").unwrap_or("cmd.exe".into());
+        // With /s, exactly the outer quotes are removed, so the line may have its own.
+        Command::new(shell)
+            .raw_arg(format!("/d /s /c \"{line}\""))
+            .envs(about.iter().copied())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(drop)
     }
 
     fn start_break(&mut self, args: &BreakArgs) -> io::Result<()> {
         self.running = Some(Running::start(&to_args(args), self.window, Some(break_exited))?);
         Ok(())
+    }
+
+    fn show_note(&mut self, args: &BreakArgs) {
+        // Nobody waits for it. If it cannot start, the next one may.
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = Command::new(exe).args(to_args(args)).spawn();
+        }
+    }
+
+    fn set_shortcuts(&mut self, shortcuts: &Shortcuts) -> Vec<Shortcut> {
+        let mut refused = vec![];
+        // Both go first, because the new keys of one may be the old keys of the other.
+        for id in [PAUSE_SHORTCUT, BREAK_SHORTCUT] {
+            // SAFETY: the window belongs to this thread. Removing one that is not there is fine.
+            unsafe { UnregisterHotKey(self.window, id) };
+        }
+        for (id, keys) in
+            [(PAUSE_SHORTCUT, shortcuts.pause), (BREAK_SHORTCUT, shortcuts.take_break)]
+        {
+            // SAFETY: the window belongs to this thread.
+            let ok = unsafe {
+                keys.is_none_or(|k| RegisterHotKey(self.window, id, held(k), key(k)) != 0)
+            };
+            if !ok {
+                refused.extend(keys);
+            }
+        }
+        refused
     }
 
     fn kill_break(&mut self) {
@@ -233,6 +322,14 @@ mod tests {
     fn input_is_not_simulated_at_an_empty_desk() {
         assert!(may_simulate_input(Duration::from_secs(29)));
         assert!(!may_simulate_input(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn shortcuts_become_windows_keys() {
+        let keys = Shortcut::parse("Ctrl+Alt+P").unwrap();
+        assert_eq!((held(keys), key(keys)), (MOD_NOREPEAT | MOD_CONTROL | MOD_ALT, 0x50));
+        let keys = Shortcut::parse("Shift+Win+F12").unwrap();
+        assert_eq!((held(keys), key(keys)), (MOD_NOREPEAT | MOD_SHIFT | MOD_WIN, 0x7B));
     }
 
     #[test]

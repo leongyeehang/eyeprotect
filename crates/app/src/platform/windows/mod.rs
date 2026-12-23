@@ -1,7 +1,12 @@
 //! The Windows background app: one hidden window, one timer, one tray icon.
 mod apps;
+pub mod busy;
 mod login;
+pub mod picture;
 pub mod settings;
+mod settings_layout;
+mod settings_paint;
+pub mod sound;
 mod system;
 pub mod tray;
 pub mod update;
@@ -9,6 +14,7 @@ pub mod update;
 use crate::{
     app::{App, Request},
     cli::menu_number,
+    control::{self, Control},
     menu::{self, Action, Item},
     platform::System,
     settings_store::SettingsStore,
@@ -33,6 +39,8 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_BREAK_EXITED: u32 = WM_APP + 2;
 const WM_MENU_EXITED: u32 = WM_APP + 4;
 const WM_UPDATE_CHECKED: u32 = WM_APP + 5;
+/// A command from a terminal, as the numbers of `Control`.
+const WM_CONTROL: u32 = WM_APP + 6;
 /// Sent by the settings window after it saves.
 const WM_SETTINGS_CHANGED: u32 = WM_APP + 3;
 const CLASS: &str = "eyeprotect";
@@ -176,6 +184,30 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
         WM_POWERBROADCAST if w as u32 == PBT_APMRESUMEAUTOMATIC => {
             with_app(window, App::check);
         }
+        WM_CONTROL => {
+            let Some(control) = Control::from_numbers(w, l) else { return 0 };
+            let Some((answer, request)) = with_app(window, |app| {
+                app.action(Action::Reload);
+                app.check();
+                app.control(control)
+            }) else {
+                return 0;
+            };
+            // Closing waits until the terminal has its answer.
+            match request {
+                // SAFETY: `window` belongs to this thread.
+                Request::Quit => _ = unsafe { PostMessageW(window, WM_CLOSE, 0, 0) },
+                request => carry_out(window, Some(request)),
+            }
+            return answer;
+        }
+        WM_HOTKEY => {
+            with_app(window, |app| match w as i32 {
+                system::PAUSE_SHORTCUT => app.pause_pressed(),
+                system::BREAK_SHORTCUT => _ = app.action(Action::TakeBreak),
+                _ => {}
+            });
+        }
         WM_MENU_EXITED => menu_closed(window),
         WM_SETTINGS_CHANGED => {
             with_app(window, |app| {
@@ -203,6 +235,40 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
     }
     0
+}
+
+/// Sends a command from a terminal to the copy that is running, and prints the answer.
+pub fn control(control: Control) -> ExitCode {
+    // Looking for calls and videos can take two seconds each.
+    const PATIENCE: u32 = 10_000;
+    let (which, minutes) = control.to_numbers();
+    let mut answer = 0;
+    // SAFETY: the name ends with a zero, and a missing window is checked.
+    let sent = unsafe {
+        let window = FindWindowW(wide(CLASS).as_ptr(), null_mut());
+        if window.is_null() {
+            eprintln!("eyeprotect is not running");
+            return ExitCode::FAILURE;
+        }
+        SendMessageTimeoutW(
+            window,
+            WM_CONTROL,
+            which,
+            minutes,
+            SMTO_ABORTIFHUNG,
+            PATIENCE,
+            &mut answer,
+        )
+    };
+    if sent == 0 || answer == 0 {
+        eprintln!("eyeprotect did not answer. Try again in a moment.");
+        return ExitCode::FAILURE;
+    }
+    match control {
+        Control::Quit => println!("Closed"),
+        _ => println!("{}", control::answer_text(answer as isize)),
+    }
+    ExitCode::SUCCESS
 }
 
 fn open_menu(window: HWND) {

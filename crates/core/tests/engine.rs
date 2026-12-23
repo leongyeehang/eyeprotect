@@ -10,8 +10,10 @@ const fn mins(m: u64) -> Duration {
     secs(m * 60)
 }
 const WARN: Effect = Effect::Warn { kind: Short };
-const START: Effect = Effect::StartBreak { kind: Short, length: secs(20), strict: false };
-const START_LONG: Effect = Effect::StartBreak { kind: Long, length: mins(5), strict: false };
+const START: Effect =
+    Effect::StartBreak { kind: Short, length: secs(20), strict: false, snooze: true };
+const START_LONG: Effect =
+    Effect::StartBreak { kind: Long, length: mins(5), strict: false, snooze: true };
 
 struct Sim {
     engine: Engine,
@@ -26,8 +28,16 @@ impl Sim {
         let mut settings = Settings::default();
         edit(&mut settings);
         let local = LocalTime { weekday: 0, minute: 600 };
-        let i =
-            Inputs { now: secs(5000), idle: secs(0), fullscreen: false, pause_app: false, local };
+        let i = Inputs {
+            now: secs(5000),
+            idle: secs(0),
+            fullscreen: false,
+            pause_app: false,
+            call: false,
+            quiet: false,
+            watching: false,
+            local,
+        };
         Sim { engine: Engine::new(settings, i.now), i }
     }
     /// Advances in one-second ticks. Times are measured from the start of this run.
@@ -132,7 +142,7 @@ fn strict_ignores_snooze_and_skip() {
     s.run_to_warning();
     s.send(Command::Skip);
     s.send(Command::Snooze);
-    let start = Effect::StartBreak { kind: Short, length: secs(20), strict: true };
+    let start = Effect::StartBreak { kind: Short, length: secs(20), strict: true, snooze: false };
     assert_eq!(s.run(WARNING), [(WARNING, start)]);
 }
 
@@ -449,6 +459,26 @@ fn pause_chosen_during_a_break_applies_afterwards() {
 }
 
 #[test]
+fn a_pause_can_be_undone_during_a_break() {
+    for before in [true, false] {
+        let mut s = Sim::new();
+        if before {
+            s.send(Command::Pause(None));
+        }
+        s.send(Command::TakeBreakNow);
+        if !before {
+            s.send(Command::Pause(None));
+        }
+        assert!(s.engine.is_paused());
+        s.send(Command::Resume);
+        assert!(!s.engine.is_paused());
+        assert_eq!(s.state(), State::Break { kind: Short });
+        s.send(Command::BreakEnded(Completed));
+        assert_eq!(s.state(), State::Working);
+    }
+}
+
+#[test]
 fn chosen_app_freezes_the_countdown() {
     let mut s = Sim::new();
     s.run(mins(5));
@@ -544,4 +574,186 @@ fn other_changes_do_not_call_off_the_warning() {
     s.run_to_warning();
     s.send(Command::SetSettings(Settings { sound: true, ..Settings::default() }.into()));
     assert_eq!(s.run(secs(12)).len(), 1);
+}
+
+#[test]
+fn a_call_holds_the_break_until_it_ends() {
+    let mut s = Sim::with(|c| c.hold_during_fullscreen = false);
+    s.i.call = true;
+    s.i.idle = mins(20); // listening without touching anything
+    assert_eq!(s.run(mins(90)), []);
+    assert_eq!(s.state(), State::Held);
+    s.send(Command::SetSettings(Box::new(s.engine.settings().clone())));
+    assert_eq!(s.state(), State::Held, "saving settings does not end it");
+    (s.i.call, s.i.idle) = (false, secs(0));
+    let start = secs(1) + COOLDOWN;
+    assert_eq!(s.run(mins(1)), [(start, WARN), (start + WARNING, START)]);
+}
+
+#[test]
+fn a_call_stops_a_break_that_is_about_to_start() {
+    let mut s = Sim::new();
+    s.run_to_warning();
+    s.run(secs(9));
+    s.i.call = true;
+    assert_eq!(s.run(mins(5)), []);
+    assert_eq!(s.state(), State::Held);
+}
+
+#[test]
+fn a_call_only_has_to_be_known_near_a_break() {
+    for call in [false, true] {
+        let mut s = Sim::new();
+        let (mut looks, mut effects) = (0, 0);
+        for _ in 0..mins(60).as_secs() {
+            let now = s.i.now + secs(1);
+            let near = s.engine.break_is_near(now);
+            looks += usize::from(near);
+            s.i.call = call && near;
+            effects += s.run(secs(1)).len();
+            if let State::Break { .. } = s.state() {
+                s.send(Command::BreakEnded(Completed));
+            }
+        }
+        match call {
+            false => assert_eq!((looks, effects), (6, 6), "at the warning and the start"),
+            true => assert_eq!((s.state(), effects), (State::Held, 0)),
+        }
+    }
+}
+
+#[test]
+fn do_not_disturb_holds_a_break_until_it_ends() {
+    let mut s = Sim::with(|c| c.hold_during_fullscreen = false);
+    s.i.quiet = true;
+    assert_eq!(s.run(mins(40)), []);
+    assert_eq!(s.state(), State::Held);
+    s.send(Command::SetSettings(Box::new(s.engine.settings().clone())));
+    assert_eq!(s.state(), State::Held, "saving settings does not end it");
+    s.i.quiet = false;
+    let start = secs(1) + COOLDOWN;
+    assert_eq!(s.run(mins(1)), [(start, WARN), (start + WARNING, START)]);
+}
+
+#[test]
+fn do_not_disturb_does_not_hide_that_nobody_is_there() {
+    let mut s = Sim::new();
+    s.i.quiet = true;
+    s.i.idle = mins(5);
+    s.run(secs(1));
+    assert_eq!(s.state(), State::Away);
+}
+
+#[test]
+fn watching_a_video_is_not_being_away() {
+    let mut s = Sim::new();
+    (s.i.watching, s.i.idle) = (true, mins(19));
+    assert_eq!(s.run(mins(20)), [(mins(20) - WARNING, WARN), (mins(20), START)]);
+}
+
+#[test]
+fn being_away_starts_once_the_video_ends() {
+    let mut s = Sim::new();
+    (s.i.watching, s.i.idle) = (true, mins(6));
+    s.run(mins(6));
+    s.i.watching = false;
+    s.run(secs(1));
+    assert_eq!(s.state(), State::Away);
+}
+
+#[test]
+fn snoozing_the_same_break_can_be_limited() {
+    let mut s = Sim::with(|c| c.snooze_limit = 2);
+    let offered = |s: &mut Sim, wait| match s.run(wait).last() {
+        Some((_, Effect::StartBreak { snooze, .. })) => *snooze,
+        other => panic!("{other:?}"),
+    };
+    assert!(offered(&mut s, mins(20)));
+    s.send(Command::BreakEnded(Snoozed));
+    s.run(mins(5) - WARNING);
+    assert!(s.engine.can_snooze());
+    s.send(Command::Snooze); // from the tray counts too
+    assert!(!offered(&mut s, mins(5)), "used up");
+    s.send(Command::BreakEnded(Skipped));
+    assert!(offered(&mut s, mins(20)), "the next break starts again");
+}
+
+#[test]
+fn snoozing_from_the_tray_stops_at_the_limit() {
+    let mut s = Sim::with(|c| c.snooze_limit = 1);
+    s.run_to_warning();
+    s.send(Command::Snooze);
+    s.run(mins(5) - WARNING);
+    assert!(!s.engine.can_snooze());
+    s.send(Command::Snooze);
+    assert!(matches!(s.state(), State::Warning { .. }));
+    s.send(Command::Skip);
+    assert_eq!(s.left(), Some(mins(20)));
+}
+
+#[test]
+fn strict_mode_never_offers_snooze() {
+    let mut s = Sim::with(|c| c.strict = true);
+    assert!(!s.engine.can_snooze());
+    let start = Effect::StartBreak { kind: Short, length: secs(20), strict: true, snooze: false };
+    assert_eq!(s.run(mins(20)).last().unwrap().1, start);
+}
+
+fn nudges(seen: &[(Duration, Effect)], which: Nudge) -> Vec<u64> {
+    let wanted = seen.iter().filter(|(_, e)| *e == Effect::Nudge(which));
+    wanted.map(|(at, _)| at.as_secs() / 60).collect()
+}
+
+#[test]
+fn small_reminders_come_between_breaks() {
+    let mut s = Sim::with(|c| c.blink_reminders.enabled = true);
+    let seen = s.run(mins(20));
+    assert_eq!(nudges(&seen, Nudge::Blink), [5, 10, 15], "not together with the break");
+    s.send(Command::BreakEnded(Completed));
+    assert_eq!(nudges(&s.run(mins(9)), Nudge::Blink), [5], "a break counts as blinking");
+}
+
+#[test]
+fn posture_is_counted_across_short_breaks() {
+    let mut s = Sim::with(|c| c.posture_reminders.enabled = true);
+    s.run(mins(20));
+    s.send(Command::BreakEnded(Completed));
+    assert_eq!(nudges(&s.run(mins(15)), Nudge::Posture), [10]);
+}
+
+#[test]
+fn two_small_reminders_do_not_come_at_once() {
+    let mut s = Sim::with(|c| {
+        c.break_every = mins(60);
+        c.posture_reminders.enabled = true;
+        c.posture_reminders.every = mins(10);
+        c.blink_reminders.enabled = true;
+    });
+    let seen = s.run(mins(12));
+    assert_eq!(
+        (nudges(&seen, Nudge::Posture), nudges(&seen, Nudge::Blink)),
+        (vec![10], vec![5, 11])
+    );
+}
+
+#[test]
+fn small_reminders_wait_when_nobody_wants_them() {
+    let waits: [fn(&mut Inputs); 4] =
+        [|i| i.fullscreen = true, |i| i.quiet = true, |i| i.pause_app = true, |i| i.idle = mins(5)];
+    for wait in waits {
+        let mut s = Sim::with(|c| c.blink_reminders.enabled = true);
+        s.run(secs(1));
+        wait(&mut s.i);
+        assert_eq!(nudges(&s.run(mins(9)), Nudge::Blink), []);
+    }
+}
+
+#[test]
+fn small_reminders_come_on_time_with_long_checks() {
+    let mut s = Sim::with(|c| c.blink_reminders.enabled = true);
+    let start = s.i.now;
+    while s.i.now - start < mins(5) {
+        s.jump(s.engine.next_check());
+    }
+    assert_eq!(s.i.now - start, mins(5));
 }

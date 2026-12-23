@@ -58,6 +58,11 @@ mod imp {
         }
     }
 
+    /// The user's picture, cut to the shape of the monitor.
+    pub fn picture(file: &str, width: u32, height: u32) -> Option<Image> {
+        crate::platform::picture::load(file, width, height)
+    }
+
     pub fn animations_enabled() -> bool {
         let mut on = 1i32;
         // SAFETY: this query writes one BOOL to the pointer.
@@ -145,6 +150,16 @@ mod imp {
         }
     }
 
+    pub fn let_clicks_through(window: &Window) {
+        if let Some(hwnd) = handle(window) {
+            // SAFETY: `hwnd` belongs to a live window on this thread.
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT as isize;
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+            }
+        }
+    }
+
     pub fn set_opacity(window: &Window, alpha: u8) {
         if let Some(hwnd) = handle(window) {
             // SAFETY: `hwnd` belongs to a live window on this thread.
@@ -167,6 +182,10 @@ mod imp {
         dpi::{PhysicalPosition, PhysicalSize},
         window::Window,
     };
+
+    pub fn picture(_file: &str, _width: u32, _height: u32) -> Option<Image> {
+        None
+    }
 
     pub fn capture(_x: i32, _y: i32, _width: u32, _height: u32) -> Option<Image> {
         None
@@ -193,6 +212,8 @@ mod imp {
     }
 
     pub fn round_corners(_window: &Window) {}
+
+    pub fn let_clicks_through(_window: &Window) {}
 
     pub fn set_opacity(_window: &Window, _alpha: u8) {}
 }

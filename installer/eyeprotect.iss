@@ -123,6 +123,17 @@ begin
     end;
 end;
 
+{ Inno Setup cuts off the ticks on screens with large scaling, and puts the logo in the corner. }
+procedure InitializeWizard;
+var
+  Logo: TBitmapImage;
+begin
+  WizardForm.TasksList.Offset := ScaleX(9);
+  WizardForm.RunList.Offset := ScaleX(9);
+  Logo := WizardForm.WizardSmallBitmapImage;
+  Logo.SetBounds(WizardForm.MainPanel.Width - ScaleX(54), ScaleY(8), ScaleX(42), ScaleY(42));
+end;
+
 { Installing over an existing copy starts from what the user has now. }
 procedure CurPageChanged(Page: Integer);
 var

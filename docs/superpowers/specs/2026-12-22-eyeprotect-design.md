@@ -139,6 +139,21 @@ MIT licence (**my call**). Before the first public push, check the git author em
 2. Write the detailed step-by-step build plan using the writing-plans skill.
 3. Install the missing build tools: this machine has git, but not Rust or the Microsoft C++ build tools that Rust uses on Windows (a download of several GB). Then start with the footprint test.
 
+## Additions, 2026-12-23: version 0.2.0
+
+The pages of the settings window and what is on them were approved by the user in `docs/design/settings.html`. The look was redesigned afterwards at their request, because it was hard to read: rows in cards, names on the left and values on the right, explanations in smaller grey text, and switches instead of tick boxes. `settings_layout.rs` is the current layout, not the mockup.
+
+- **Calls (off by default, user's decision):** a due break is held until the call ends. The countdown keeps running. A helper process looks for a program that records through Windows audio, only shortly before a break or small reminder and when the user seems to be away. Windows' own list of microphone users is not updated for desktop apps on current builds, so it is not used. The camera is not checked.
+- **Videos (off, user's decision):** not counted as away while the display is kept on and a player reports that it is playing. Asked after 5 minutes without input, then every 5 minutes.
+- **Do Not Disturb (off):** holds a due break. Uses an undocumented Windows state, and counts as off if that is missing.
+- **Snooze limit, blink and posture reminders, shortcuts (off):** small reminders keep a minute away from breaks and never take clicks or focus. A refused shortcut shows in the tray menu.
+- **Own picture:** a smaller copy is kept next to the settings, so breaks stay light and the original may move. It is darkened so that text stays readable on any picture. A missing picture falls back to the blur.
+- **Own sound:** played by a helper process, because the sound libraries would stay in the background app.
+- **Exercises (off):** five steps that share a long break equally. Only the iris is repainted while it moves.
+- **History (off):** one line per break in `history.csv`, only on the PC, limited to about 1 MB.
+- **Terminal commands and scripts:** commands travel to the background app as window messages. Scripts run through `cmd`, and the app does not wait for them.
+- **Later (user's decision):** phone and settings sync.
+
 ## Additions, 2026-12-23: installer and updates
 
 - **Installer (user's request):** `eyeprotect-setup.exe`, built with Inno Setup (**my call**: free, widely used, already on GitHub's build machines). Installs for the current user only, so it never needs an administrator. Two ticks: start at sign-in and check for updates, both on for a new installation. Adds the Start menu entry and the Installed apps entry. The zip stays.

@@ -1,5 +1,22 @@
 # Footprint measurements
 
+## Version 0.2.0, 2026-12-23
+
+| While waiting | Private memory |
+|---|---|
+| Optional features off | 1.45 MB |
+| Calls, videos, Do Not Disturb, a chosen app, both small reminders, a shortcut and a script on | 1.44 MB |
+
+| While open, then given back | Private memory | Processor, share of one core |
+|---|---|---|
+| Full screen break, blurred | 34 MB | 7% |
+| Full screen break, own picture | 42 MB | 8% |
+| Full screen break, eye exercises | 34 MB | 9% |
+| Popup break with exercises | 3.4 MB | 1% |
+
+- **Method:** a test build of the same code on a separate, invisible Windows desktop, one 3840x2160 monitor, one short run each. Differences of 0.03 MB are normal between runs. Waiting memory was the same after 5,000 extra checks, which took about 0.02 ms each.
+- **Limits:** a much shorter test than the one below, so it only shows that the new features add next to nothing while waiting. The break screens ran at the same time as each other.
+
 ## Finished app, 2026-12-23
 
 | App | Private memory | Working set | CPU | Processes |

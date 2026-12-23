@@ -84,7 +84,7 @@ fn process_of(window: HWND) -> u32 {
     id
 }
 
-fn path_of(process: u32) -> Option<PathBuf> {
+pub fn path_of(process: u32) -> Option<PathBuf> {
     let mut buffer = [0u16; 1024];
     let mut length = buffer.len() as u32;
     // SAFETY: `length` is the size of `buffer`, and the handle is closed below.

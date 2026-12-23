@@ -1,4 +1,4 @@
-use crate::hours::WorkingHours;
+use crate::{hours::WorkingHours, shortcut::Shortcut};
 use std::{ops::RangeInclusive, time::Duration};
 use toml_edit::{value, Array, DocumentMut, Item, Table, TableLike, Value};
 
@@ -15,11 +15,32 @@ break_style = "fullscreen"
 # Wait while a fullscreen app or presentation is active: true or false.
 hold_during_fullscreen = true
 
+# Wait while an app is using the microphone, as in a call: true or false.
+hold_during_calls = false
+
+# Count watching a video as being there, even without touching anything: true or false.
+notice_videos = false
+
+# Wait while Do Not Disturb is on in Windows: true or false.
+hold_during_do_not_disturb = false
+
 # Hide Snooze and Skip: true or false. Holding Esc for 5 seconds still exits.
 strict = false
 
+# How often you can snooze the same break: 0 to 10. 0 means as often as you like.
+snooze_limit = 0
+
 # Play a sound when a break ends: true or false.
 sound = false
+
+# Your own sound (.wav or .mp3) instead of the Windows one. An empty text ("") means none.
+sound_file = ""
+
+# Your own picture behind a full screen break, instead of the blur. "" means none.
+background_picture = ""
+
+# Count breaks taken, skipped and snoozed in a file next to this one: true or false.
+keep_history = false
 
 # Ask GitHub after starting and then once a day whether there is a newer version: true or false.
 check_for_updates = true
@@ -32,6 +53,8 @@ enabled = false
 after_minutes = 60
 # Length of a long break in minutes: 1 to 30.
 length_minutes = 5
+# Guide me through eye exercises: true or false.
+exercises = false
 
 # Only remind during these hours.
 [working_hours]
@@ -43,6 +66,30 @@ days = ["mon", "tue", "wed", "thu", "fri"]
 start = "09:00"
 end = "17:30"
 
+# A small note between breaks that disappears by itself.
+[blink_reminders]
+# true or false.
+enabled = false
+# Minutes between them: 1 to 120.
+every_minutes = 5
+
+[posture_reminders]
+# true or false.
+enabled = false
+# Minutes between them: 1 to 120.
+every_minutes = 30
+
+# Keys that work in any app, such as "Ctrl+Alt+P". An empty text ("") means none.
+[shortcuts]
+# Pause until pressed again.
+pause = ""
+take_break = ""
+
+# Programs or scripts to run. An empty text ("") means none.
+[scripts]
+break_starts = ""
+break_ends = ""
+
 # Your own words, up to 120 characters each. An empty text ("") is left out.
 [messages]
 short_title = "Look at something 20 feet (6 m) away"
@@ -51,6 +98,8 @@ short_reminder = "Eye break in 10 seconds"
 long_title = "Stand up and rest your eyes"
 long_text = "Blink slowly"
 long_reminder = "Long break in 10 seconds"
+blink = "Blink a few times"
+posture = "Sit up and relax your shoulders"
 
 # Stop the countdown while you are using one of these apps.
 [pause_for_apps]
@@ -72,7 +121,17 @@ pub struct LongBreaks {
     pub enabled: bool,
     pub after: Duration,
     pub length: Duration,
+    pub exercises: bool,
 }
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scripts {
+    pub break_starts: String,
+    pub break_ends: String,
+}
+
+/// The longest path or command allowed, in characters.
+pub const PATH_LIMIT: usize = 1000;
 
 /// The longest message allowed, in characters.
 pub const MESSAGE_LIMIT: usize = 120;
@@ -86,6 +145,8 @@ pub struct Messages {
     pub long_title: String,
     pub long_text: String,
     pub long_reminder: String,
+    pub blink: String,
+    pub posture: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,6 +157,20 @@ pub enum Message {
     LongTitle,
     LongText,
     LongReminder,
+    Blink,
+    Posture,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reminders {
+    pub enabled: bool,
+    pub every: Duration,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shortcuts {
+    pub pause: Option<Shortcut>,
+    pub take_break: Option<Shortcut>,
 }
 
 /// Program file names, such as `chrome.exe`.
@@ -111,8 +186,19 @@ pub struct Settings {
     pub break_length: Duration,
     pub break_style: BreakStyle,
     pub hold_during_fullscreen: bool,
+    pub hold_during_calls: bool,
+    pub notice_videos: bool,
+    pub hold_during_do_not_disturb: bool,
     pub strict: bool,
     pub sound: bool,
+    pub sound_file: String,
+    pub background_picture: String,
+    pub keep_history: bool,
+    pub scripts: Scripts,
+    pub snooze_limit: u32,
+    pub blink_reminders: Reminders,
+    pub posture_reminders: Reminders,
+    pub shortcuts: Shortcuts,
     pub check_for_updates: bool,
     pub long_breaks: LongBreaks,
     pub working_hours: WorkingHours,
@@ -126,10 +212,26 @@ pub enum Change {
     BreakEvery(Duration),
     BreakLength(Duration),
     HoldDuringFullscreen(bool),
+    HoldDuringCalls(bool),
+    NoticeVideos(bool),
+    HoldDuringDoNotDisturb(bool),
     LongBreaks(bool),
     BreakStyle(BreakStyle),
     Strict(bool),
     Sound(bool),
+    SoundFile(String),
+    BackgroundPicture(String),
+    KeepHistory(bool),
+    Exercises(bool),
+    StartScript(String),
+    EndScript(String),
+    SnoozeLimit(u32),
+    BlinkReminders(bool),
+    BlinkEvery(Duration),
+    PostureReminders(bool),
+    PostureEvery(Duration),
+    PauseShortcut(Option<Shortcut>),
+    TakeBreakShortcut(Option<Shortcut>),
     CheckForUpdates(bool),
     WorkingHours(bool),
     PauseForApps(bool),
@@ -148,13 +250,25 @@ impl Default for Settings {
             break_length: Duration::from_secs(20),
             break_style: BreakStyle::Fullscreen,
             hold_during_fullscreen: true,
+            hold_during_calls: false,
+            notice_videos: false,
+            hold_during_do_not_disturb: false,
             strict: false,
             sound: false,
+            sound_file: String::new(),
+            background_picture: String::new(),
+            keep_history: false,
+            scripts: Scripts::default(),
+            snooze_limit: 0,
+            blink_reminders: Reminders { enabled: false, every: Duration::from_secs(5 * 60) },
+            posture_reminders: Reminders { enabled: false, every: Duration::from_secs(30 * 60) },
+            shortcuts: Shortcuts::default(),
             check_for_updates: true,
             long_breaks: LongBreaks {
                 enabled: false,
                 after: Duration::from_secs(60 * 60),
                 length: Duration::from_secs(5 * 60),
+                exercises: false,
             },
             working_hours: WorkingHours {
                 enabled: false,
@@ -169,6 +283,8 @@ impl Default for Settings {
                 long_title: "Stand up and rest your eyes".into(),
                 long_text: "Blink slowly".into(),
                 long_reminder: "Long break in 10 seconds".into(),
+                blink: "Blink a few times".into(),
+                posture: "Sit up and relax your shoulders".into(),
             },
             pause_for_apps: PauseForApps::default(),
         }
@@ -192,8 +308,21 @@ impl Settings {
                     }
                 }
                 "hold_during_fullscreen" => s.hold_during_fullscreen = boolean(key, item)?,
+                "hold_during_calls" => s.hold_during_calls = boolean(key, item)?,
+                "notice_videos" => s.notice_videos = boolean(key, item)?,
+                "hold_during_do_not_disturb" => s.hold_during_do_not_disturb = boolean(key, item)?,
                 "strict" => s.strict = boolean(key, item)?,
                 "sound" => s.sound = boolean(key, item)?,
+                "sound_file" => s.sound_file = path(key, item)?,
+                "background_picture" => s.background_picture = path(key, item)?,
+                "keep_history" => s.keep_history = boolean(key, item)?,
+                "scripts" => read_scripts(section(key, item)?, &mut s.scripts)?,
+                "snooze_limit" => s.snooze_limit = whole(key, item, 0..=10)? as u32,
+                "blink_reminders" => read_reminders(section(key, item)?, &mut s.blink_reminders)?,
+                "posture_reminders" => {
+                    read_reminders(section(key, item)?, &mut s.posture_reminders)?
+                }
+                "shortcuts" => read_shortcuts(section(key, item)?, &mut s.shortcuts)?,
                 "check_for_updates" => s.check_for_updates = boolean(key, item)?,
                 "long_breaks" => read_long_breaks(section(key, item)?, &mut s.long_breaks)?,
                 "working_hours" => read_hours(section(key, item)?, &mut s.working_hours)?,
@@ -212,10 +341,60 @@ fn read_long_breaks(table: &dyn TableLike, out: &mut LongBreaks) -> Result<(), S
             "enabled" => out.enabled = boolean(key, item)?,
             "after_minutes" => out.after = minutes(key, item, 10..=480)?,
             "length_minutes" => out.length = minutes(key, item, 1..=30)?,
+            "exercises" => out.exercises = boolean(key, item)?,
             _ => return Err(unknown(key)),
         }
     }
     Ok(())
+}
+
+fn read_reminders(table: &dyn TableLike, out: &mut Reminders) -> Result<(), SettingsError> {
+    for (key, item) in table.iter() {
+        match key {
+            "enabled" => out.enabled = boolean(key, item)?,
+            "every_minutes" => out.every = minutes(key, item, 1..=120)?,
+            _ => return Err(unknown(key)),
+        }
+    }
+    Ok(())
+}
+
+fn read_shortcuts(table: &dyn TableLike, out: &mut Shortcuts) -> Result<(), SettingsError> {
+    for (key, item) in table.iter() {
+        let target = match key {
+            "pause" => &mut out.pause,
+            "take_break" => &mut out.take_break,
+            _ => return Err(unknown(key)),
+        };
+        let error = || expected(key, "keys such as \"Ctrl+Alt+P\", or \"\" for none");
+        *target = match item.as_str().ok_or_else(error)? {
+            "" => None,
+            text => Some(Shortcut::parse(text).ok_or_else(error)?),
+        };
+    }
+    if out.pause.is_some() && out.pause == out.take_break {
+        return Err(expected("take_break", "different from pause"));
+    }
+    Ok(())
+}
+
+fn read_scripts(table: &dyn TableLike, out: &mut Scripts) -> Result<(), SettingsError> {
+    for (key, item) in table.iter() {
+        match key {
+            "break_starts" => out.break_starts = path(key, item)?,
+            "break_ends" => out.break_ends = path(key, item)?,
+            _ => return Err(unknown(key)),
+        }
+    }
+    Ok(())
+}
+
+fn path(key: &str, item: &Item) -> Result<String, SettingsError> {
+    let usable = |t: &&str| t.chars().count() <= PATH_LIMIT && !t.contains(char::is_control);
+    let text = item.as_str().filter(usable);
+    // In double quotes, TOML reads some letters after a \\ as something else.
+    let what = "one line of text. Put paths in single quotes, such as 'C:\\new\\bell.wav'";
+    Ok(text.ok_or_else(|| expected(key, what))?.trim().into())
 }
 
 fn read_hours(table: &dyn TableLike, out: &mut WorkingHours) -> Result<(), SettingsError> {
@@ -240,6 +419,8 @@ fn read_messages(table: &dyn TableLike, out: &mut Messages) -> Result<(), Settin
             "long_title" => &mut out.long_title,
             "long_text" => &mut out.long_text,
             "long_reminder" => &mut out.long_reminder,
+            "blink" => &mut out.blink,
+            "posture" => &mut out.posture,
             _ => return Err(unknown(key)),
         };
         let usable = |t: &&str| t.chars().count() <= MESSAGE_LIMIT && !t.contains(char::is_control);
@@ -286,13 +467,13 @@ fn boolean(key: &str, item: &Item) -> Result<bool, SettingsError> {
 }
 
 fn seconds(key: &str, item: &Item, range: RangeInclusive<u64>) -> Result<Duration, SettingsError> {
-    item.as_integer()
-        .and_then(|n| u64::try_from(n).ok())
-        .filter(|n| range.contains(n))
-        .map(Duration::from_secs)
-        .ok_or_else(|| {
-            expected(key, &format!("a whole number from {} to {}", range.start(), range.end()))
-        })
+    whole(key, item, range).map(Duration::from_secs)
+}
+
+fn whole(key: &str, item: &Item, range: RangeInclusive<u64>) -> Result<u64, SettingsError> {
+    item.as_integer().and_then(|n| u64::try_from(n).ok()).filter(|n| range.contains(n)).ok_or_else(
+        || expected(key, &format!("a whole number from {} to {}", range.start(), range.end())),
+    )
 }
 
 fn minutes(key: &str, item: &Item, range: RangeInclusive<u64>) -> Result<Duration, SettingsError> {
@@ -333,10 +514,30 @@ pub fn apply_change(text: &str, change: &Change) -> Result<String, SettingsError
         Change::BreakEvery(d) => set(root, "break_every_minutes", whole(d.as_secs() / 60)),
         Change::BreakLength(d) => set(root, "break_length_seconds", whole(d.as_secs())),
         Change::HoldDuringFullscreen(on) => set(root, "hold_during_fullscreen", (*on).into()),
+        Change::HoldDuringCalls(on) => set(root, "hold_during_calls", (*on).into()),
+        Change::NoticeVideos(on) => set(root, "notice_videos", (*on).into()),
+        Change::HoldDuringDoNotDisturb(on) => set(root, "hold_during_do_not_disturb", (*on).into()),
         Change::BreakStyle(BreakStyle::Fullscreen) => set(root, "break_style", "fullscreen".into()),
         Change::BreakStyle(BreakStyle::Popup) => set(root, "break_style", "popup".into()),
         Change::Strict(on) => set(root, "strict", (*on).into()),
         Change::Sound(on) => set(root, "sound", (*on).into()),
+        Change::SoundFile(file) => set(root, "sound_file", file.as_str().into()),
+        Change::BackgroundPicture(file) => set(root, "background_picture", file.as_str().into()),
+        Change::KeepHistory(on) => set(root, "keep_history", (*on).into()),
+        Change::Exercises(on) => set_in(root, "long_breaks", "exercises", (*on).into()),
+        Change::StartScript(line) => set_in(root, "scripts", "break_starts", line.as_str().into()),
+        Change::EndScript(line) => set_in(root, "scripts", "break_ends", line.as_str().into()),
+        Change::SnoozeLimit(n) => set(root, "snooze_limit", whole((*n).into())),
+        Change::BlinkReminders(on) => set_in(root, "blink_reminders", "enabled", (*on).into()),
+        Change::BlinkEvery(d) => {
+            set_in(root, "blink_reminders", "every_minutes", whole(d.as_secs() / 60))
+        }
+        Change::PostureReminders(on) => set_in(root, "posture_reminders", "enabled", (*on).into()),
+        Change::PostureEvery(d) => {
+            set_in(root, "posture_reminders", "every_minutes", whole(d.as_secs() / 60))
+        }
+        Change::PauseShortcut(keys) => set_in(root, "shortcuts", "pause", keys_text(keys)),
+        Change::TakeBreakShortcut(keys) => set_in(root, "shortcuts", "take_break", keys_text(keys)),
         Change::CheckForUpdates(on) => set(root, "check_for_updates", (*on).into()),
         Change::LongBreaks(on) => set_in(root, "long_breaks", "enabled", (*on).into()),
         Change::WorkingHours(on) => set_in(root, "working_hours", "enabled", (*on).into()),
@@ -353,6 +554,8 @@ pub fn apply_change(text: &str, change: &Change) -> Result<String, SettingsError
                 Message::LongTitle => "long_title",
                 Message::LongText => "long_text",
                 Message::LongReminder => "long_reminder",
+                Message::Blink => "blink",
+                Message::Posture => "posture",
             };
             set_in(root, "messages", key, text.as_str().into());
         }
@@ -360,6 +563,10 @@ pub fn apply_change(text: &str, change: &Change) -> Result<String, SettingsError
     let text = doc.to_string();
     Settings::parse(&text)?; // never write something that could not be read back
     Ok(text)
+}
+
+fn keys_text(keys: &Option<Shortcut>) -> Value {
+    keys.map(|k| k.to_string()).unwrap_or_default().into()
 }
 
 /// Like `set`, inside a section that is added if the file does not have it yet.
@@ -441,7 +648,10 @@ mod tests {
         assert_eq!(s.break_length, mins(1));
         assert_eq!(s.break_style, BreakStyle::Popup);
         assert!(!s.hold_during_fullscreen && s.strict && s.sound);
-        assert_eq!(s.long_breaks, LongBreaks { enabled: true, after: mins(90), length: mins(10) });
+        assert_eq!(
+            s.long_breaks,
+            LongBreaks { enabled: true, after: mins(90), length: mins(10), exercises: false }
+        );
         let days = [false, false, false, false, false, true, true];
         assert_eq!(s.working_hours, WorkingHours { enabled: true, days, start: 1335, end: 360 });
     }
@@ -561,6 +771,66 @@ mod tests {
             assert!(!Settings::parse(&out).unwrap().check_for_updates, "{out}");
         }
         assert!(error("check_for_updates = 1").contains("check_for_updates"));
+    }
+
+    #[test]
+    fn timing_checks_can_be_switched() {
+        let s = Settings::parse("").unwrap();
+        let shown = (s.hold_during_calls, s.notice_videos, s.hold_during_do_not_disturb);
+        assert_eq!(shown, (false, false, false));
+        for text in ["", DEFAULT_FILE] {
+            let set = |c| Settings::parse(&apply_change(text, &c).unwrap()).unwrap();
+            assert!(set(Change::HoldDuringCalls(true)).hold_during_calls);
+            assert!(set(Change::NoticeVideos(true)).notice_videos);
+            assert!(set(Change::HoldDuringDoNotDisturb(true)).hold_during_do_not_disturb);
+        }
+    }
+
+    #[test]
+    fn control_settings_read_back() {
+        let keys = Shortcut::parse("Ctrl+Alt+P");
+        for text in ["", DEFAULT_FILE] {
+            let set = |c| Settings::parse(&apply_change(text, &c).unwrap()).unwrap();
+            assert_eq!(set(Change::SnoozeLimit(3)).snooze_limit, 3);
+            assert!(set(Change::BlinkReminders(true)).blink_reminders.enabled);
+            assert_eq!(set(Change::BlinkEvery(mins(9))).blink_reminders.every, mins(9));
+            assert!(set(Change::PostureReminders(true)).posture_reminders.enabled);
+            assert_eq!(set(Change::PostureEvery(mins(9))).posture_reminders.every, mins(9));
+            assert_eq!(set(Change::PauseShortcut(keys)).shortcuts.pause, keys);
+            assert_eq!(set(Change::TakeBreakShortcut(keys)).shortcuts.take_break, keys);
+            assert_eq!(set(Change::PauseShortcut(None)).shortcuts.pause, None);
+            assert_eq!(set(Change::Message(Message::Blink, "b".into())).messages.blink, "b");
+            assert_eq!(set(Change::Message(Message::Posture, "p".into())).messages.posture, "p");
+        }
+    }
+
+    #[test]
+    fn files_and_scripts_read_back() {
+        let file = r"C:\\new folder\\ü 'x' & y.wav";
+        for text in ["", DEFAULT_FILE] {
+            let set = |c| Settings::parse(&apply_change(text, &c).unwrap()).unwrap();
+            assert_eq!(set(Change::SoundFile(file.into())).sound_file, file);
+            assert_eq!(set(Change::BackgroundPicture(file.into())).background_picture, file);
+            assert!(set(Change::KeepHistory(true)).keep_history);
+            assert!(set(Change::Exercises(true)).long_breaks.exercises);
+            assert_eq!(set(Change::StartScript(file.into())).scripts.break_starts, file);
+            assert_eq!(set(Change::EndScript(file.into())).scripts.break_ends, file);
+        }
+        assert!(error("sound_file = 'a\tb'").contains("single quotes"));
+        assert!(error("[scripts]\nbreak_starts = 5").contains("break_starts"));
+    }
+
+    #[test]
+    fn control_settings_are_checked() {
+        for (text, key) in [
+            ("snooze_limit = 11", "snooze_limit"),
+            ("[blink_reminders]\nevery_minutes = 0", "every_minutes"),
+            ("[posture_reminders]\nevery_minutes = 121", "every_minutes"),
+            ("[shortcuts]\npause = 'P'", "pause"),
+            ("[shortcuts]\npause = 'Ctrl+Alt+P'\ntake_break = 'alt+ctrl+p'", "take_break"),
+        ] {
+            assert!(error(text).contains(key), "{text} gave {}", error(text));
+        }
     }
 
     #[test]

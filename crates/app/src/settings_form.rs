@@ -82,17 +82,19 @@ pub fn message(text: &str) -> String {
     text.trim().replace(char::is_control, " ")
 }
 
+/// The second line is an explanation.
 pub fn long_breaks_label(s: &Settings) -> String {
     let minutes = |d: std::time::Duration| d.as_secs() / 60;
     let (length, after) = (minutes(s.long_breaks.length), minutes(s.long_breaks.after));
     let unit = if length == 1 { "minute" } else { "minutes" };
-    format!("Long breaks: {length} {unit} after every {after} minutes of work")
+    format!("Take long breaks\n{length} {unit}, after every {after} minutes of work.")
 }
 
 pub fn working_hours_label(s: &Settings) -> String {
     let time = |t: u16| format!("{:02}:{:02}", t / 60, t % 60);
     let hours = &s.working_hours;
-    format!("Only during working hours ({} to {})", time(hours.start), time(hours.end))
+    let (start, end) = (time(hours.start), time(hours.end));
+    format!("Only during working hours\n{start} to {end}. Change this in the settings file.")
 }
 
 #[cfg(test)]
@@ -166,9 +168,12 @@ mod tests {
     #[test]
     fn labels_show_the_values_in_use() {
         let mut s = Settings::default();
-        assert_eq!(long_breaks_label(&s), "Long breaks: 5 minutes after every 60 minutes of work");
-        assert_eq!(working_hours_label(&s), "Only during working hours (09:00 to 17:30)");
+        assert_eq!(
+            long_breaks_label(&s),
+            "Take long breaks\n5 minutes, after every 60 minutes of work."
+        );
+        assert!(working_hours_label(&s).contains("\n09:00 to 17:30."));
         s.long_breaks.length = std::time::Duration::from_secs(60);
-        assert!(long_breaks_label(&s).contains("1 minute after"));
+        assert!(long_breaks_label(&s).contains("1 minute, after"));
     }
 }

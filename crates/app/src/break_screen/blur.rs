@@ -36,6 +36,15 @@ pub fn blurred(src: &Image) -> Image {
     Image { width: w as u32, height: h as u32, pixels: out }
 }
 
+/// Darkens a picture just enough for light text to stay readable on it.
+pub fn tinted(mut picture: Image) -> Image {
+    for pixel in &mut picture.pixels {
+        let part = |mask: u32| ((*pixel & mask) * 70 + (BACKGROUND & mask) * 186) >> 8 & mask;
+        *pixel = part(0xFF00FF) | part(0x00FF00);
+    }
+    picture
+}
+
 /// Averages each block of source pixels for one colour channel.
 fn shrink(src: &Image, shift: u32, w: usize, h: usize) -> Vec<f32> {
     let (sw, sh) = (src.width as usize, src.height as usize);
@@ -96,6 +105,19 @@ mod tests {
             let channel = (out.pixels[0] >> shift & 0xFF) as i32;
             assert!((channel - expected).abs() <= 2, "{channel} is not near {expected}");
         }
+    }
+
+    #[test]
+    fn text_stays_readable_on_any_picture() {
+        // Contrast of the words (0xDBE4E9) with a white picture, by the usual accessibility rule.
+        let light = |c: u32| {
+            let part =
+                |shift: u32| (((c >> shift & 0xFF) as f32 / 255.0 + 0.055) / 1.055).powf(2.4);
+            0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+        };
+        let out = tinted(image(4, 4, |_| 0xFFFFFF)).pixels[0];
+        let contrast = (light(0xDBE4E9) + 0.05) / (light(out) + 0.05);
+        assert!(contrast >= 4.5, "{contrast} on {out:06x}");
     }
 
     #[test]

@@ -30,9 +30,12 @@ fn main() {
         text,
         popup,
         strict: !rest.is_empty(),
+        snooze: true,
+        note: false,
         seconds_left: 14,
         hold_progress: 0.4,
         eye_open: open.parse().unwrap(),
+        gaze: (0.0, 0.0),
     };
     let mut pixels = vec![0; (w * h) as usize];
     for part in [draw::Part::All, draw::Part::Eye, draw::Part::Countdown] {
