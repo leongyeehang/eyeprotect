@@ -1,0 +1,225 @@
+//! Answers from Windows: clock, idle time, fullscreen state and the break process.
+use super::{apps, tray::Tray, WM_BREAK_EXITED};
+use crate::{
+    cli::to_args,
+    platform::{BreakArgs, System},
+};
+use eyeprotect_core::hours::LocalTime;
+use std::{
+    ffi::c_void,
+    io,
+    mem::size_of,
+    os::windows::io::AsRawHandle,
+    path::{Path, PathBuf},
+    process::{Child, Command},
+    ptr::null_mut,
+    time::Duration,
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    System::{Diagnostics::Debug::MessageBeep, SystemInformation::*, Threading::*},
+    UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+};
+
+/// Both values are milliseconds since start-up and wrap around every 49.7 days.
+pub fn idle_from(tick_now: u32, last_input: u32) -> Duration {
+    let passed = tick_now.wrapping_sub(last_input);
+    // Input can be stamped just after the clock was read, which looks like a huge gap.
+    let passed = if passed > u32::MAX / 2 { 0 } else { passed };
+    Duration::from_millis(passed.into())
+}
+
+/// Whether to simulate a key press to take focus. It counts as input, so doing it while
+/// nobody is there would make an empty desk look busy and keep the screen awake.
+pub fn may_simulate_input(idle: Duration) -> bool {
+    idle < Duration::from_secs(30)
+}
+
+/// Whether Windows says a fullscreen app, game or presentation is active.
+pub fn is_hold_state(q: QUERY_USER_NOTIFICATION_STATE) -> bool {
+    matches!(q, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+}
+
+/// Windows counts weekdays from Sunday.
+pub fn local_time_from(day_of_week: u16, hour: u16, minute: u16) -> LocalTime {
+    LocalTime { weekday: ((day_of_week + 6) % 7) as u8, minute: hour * 60 + minute }
+}
+
+/// A helper process, and the wait that reports when it closes.
+pub struct Running {
+    child: Child,
+    wait: HANDLE,
+}
+
+impl Running {
+    /// Starts this program again with `args`. `exited` is called on another thread, with
+    /// `window`, once it closes.
+    pub fn start(args: &[String], window: HWND, exited: WAITORTIMERCALLBACK) -> io::Result<Self> {
+        let mut child = Command::new(std::env::current_exe()?).args(args).spawn()?;
+        let mut wait = null_mut();
+        // SAFETY: the process handle stays open until `finish` ends the wait.
+        let ok = unsafe {
+            let process = child.as_raw_handle();
+            RegisterWaitForSingleObject(
+                &mut wait,
+                process,
+                exited,
+                window,
+                INFINITE,
+                WT_EXECUTEONLYONCE,
+            )
+        };
+        if ok == 0 {
+            let error = io::Error::last_os_error();
+            let _ = child.kill();
+            return Err(error);
+        }
+        Ok(Running { child, wait })
+    }
+
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub fn has_exited(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Stops waiting and returns the exit code.
+    pub fn finish(mut self) -> u32 {
+        // SAFETY: `wait` came from RegisterWaitForSingleObject and is released only here.
+        // INVALID_HANDLE_VALUE lets a callback in progress finish first.
+        unsafe { UnregisterWaitEx(self.wait, INVALID_HANDLE_VALUE) };
+        self.child.wait().ok().and_then(|s| s.code()).unwrap_or(1) as u32
+    }
+}
+
+pub struct WindowsSystem {
+    window: HWND,
+    pub tray: Tray,
+    running: Option<Running>,
+}
+
+impl WindowsSystem {
+    pub fn new(window: HWND) -> WindowsSystem {
+        WindowsSystem { window, tray: Tray::new(window), running: None }
+    }
+
+    /// The exit code of the break screen, if one is open and has closed by itself.
+    pub fn take_exit(&mut self) -> Option<u32> {
+        let closed = |r: &mut Running| matches!(r.child.try_wait(), Ok(Some(_)));
+        self.running.take_if(closed).map(Running::finish)
+    }
+}
+
+/// Time since the last key press or mouse movement.
+pub fn idle() -> Duration {
+    let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: `cbSize` is set as required.
+    unsafe {
+        if GetLastInputInfo(&mut info) == 0 {
+            return Duration::ZERO;
+        }
+        idle_from(GetTickCount(), info.dwTime)
+    }
+}
+
+unsafe extern "system" fn break_exited(window: *mut c_void, _: u8) {
+    // SAFETY: posting a message is allowed from any thread.
+    unsafe { PostMessageW(window, WM_BREAK_EXITED, 0, 0) };
+}
+
+impl System for WindowsSystem {
+    fn now(&self) -> Duration {
+        // SAFETY: no preconditions. This clock includes time spent asleep.
+        Duration::from_millis(unsafe { GetTickCount64() })
+    }
+
+    fn idle(&self) -> Duration {
+        idle()
+    }
+
+    fn fullscreen(&self) -> bool {
+        let mut state = 0;
+        // SAFETY: writes one value to the pointer.
+        let result = unsafe { SHQueryUserNotificationState(&mut state) };
+        result == S_OK && is_hold_state(state)
+    }
+
+    fn local_time(&self) -> LocalTime {
+        // SAFETY: SYSTEMTIME is plain numbers, filled in by the call.
+        let t = unsafe {
+            let mut t: SYSTEMTIME = std::mem::zeroed();
+            GetLocalTime(&mut t);
+            t
+        };
+        local_time_from(t.wDayOfWeek, t.wHour, t.wMinute)
+    }
+
+    fn front_app(&self) -> Option<PathBuf> {
+        apps::front()
+    }
+
+    fn app_title(&self, program: &Path) -> String {
+        apps::title(program)
+    }
+
+    fn warn(&mut self, text: &str) {
+        self.tray.notify(text);
+    }
+
+    fn play_sound(&mut self) {
+        // SAFETY: no preconditions.
+        unsafe { MessageBeep(MB_ICONASTERISK) };
+    }
+
+    fn start_break(&mut self, args: &BreakArgs) -> io::Result<()> {
+        self.running = Some(Running::start(&to_args(args), self.window, Some(break_exited))?);
+        Ok(())
+    }
+
+    fn kill_break(&mut self) {
+        if let Some(mut running) = self.running.take() {
+            let _ = running.child.kill();
+            running.finish();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_survives_tick_wraparound() {
+        assert_eq!(idle_from(5000, 2000), Duration::from_secs(3));
+        assert_eq!(idle_from(5, u32::MAX - 4), Duration::from_millis(10));
+    }
+
+    #[test]
+    fn input_newer_than_the_clock_reading_is_not_idle() {
+        assert_eq!(idle_from(1000, 1016), Duration::ZERO);
+    }
+
+    #[test]
+    fn input_is_not_simulated_at_an_empty_desk() {
+        assert!(may_simulate_input(Duration::from_secs(29)));
+        assert!(!may_simulate_input(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn hold_states() {
+        for q in [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE] {
+            assert!(is_hold_state(q), "{q}");
+        }
+        for q in [QUNS_NOT_PRESENT, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_QUIET_TIME, QUNS_APP] {
+            assert!(!is_hold_state(q), "{q}");
+        }
+    }
+
+    #[test]
+    fn weeks_start_on_monday() {
+        assert_eq!(local_time_from(1, 0, 5), LocalTime { weekday: 0, minute: 5 });
+        assert_eq!(local_time_from(0, 23, 59), LocalTime { weekday: 6, minute: 1439 });
+    }
+}

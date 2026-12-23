@@ -1,0 +1,45 @@
+use eyeprotect_core::{engine::BreakKind, hours::LocalTime, settings::BreakStyle};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+#[cfg(not(windows))]
+mod unsupported;
+#[cfg(windows)]
+mod windows;
+#[cfg(not(windows))]
+pub use unsupported::{run, run_menu, run_settings};
+#[cfg(windows)]
+pub use windows::{may_take_focus, run, settings::run as run_settings, tray::run as run_menu};
+
+/// What the background app needs from the operating system.
+pub trait System {
+    /// A clock that keeps running while the computer sleeps.
+    fn now(&self) -> Duration;
+    /// Time since the last input, or zero when unavailable.
+    fn idle(&self) -> Duration;
+    /// Whether a fullscreen app or presentation is active, or false when unavailable.
+    fn fullscreen(&self) -> bool;
+    fn local_time(&self) -> LocalTime;
+    /// The program whose window is in front. Nothing if that cannot be told, or if it is only
+    /// the taskbar or this app's own menu, which do not mean the user left their app.
+    fn front_app(&self) -> Option<PathBuf>;
+    /// The name people know a program by.
+    fn app_title(&self, program: &Path) -> String;
+    fn warn(&mut self, text: &str);
+    fn play_sound(&mut self);
+    fn start_break(&mut self, args: &BreakArgs) -> std::io::Result<()>;
+    fn kill_break(&mut self);
+}
+
+/// What the break screen process is told to show.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BreakArgs {
+    pub length: Duration,
+    pub kind: BreakKind,
+    pub strict: bool,
+    pub style: BreakStyle,
+    pub title: String,
+    pub text: String,
+}

@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>eyeprotect design mockups</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600&display=swap">
+<style>
+:root{--haze:#dbe4e9;--far:#9db4c5;--mid:#5f7f99;--near:#2c4860;--deep:#172b3d;--sun:#f4cf8a;--paper:#eef3f5;--ink:#1c3042;--soft:#526879}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 17px/1.5 "Atkinson Hyperlegible Next","Segoe UI",sans-serif}
+main{max-width:1180px;margin:0 auto;padding:40px 24px 80px}
+h1{font-size:34px;line-height:1.15;font-weight:600;margin:0 0 8px;letter-spacing:-.01em}
+h2{font-size:23px;font-weight:600;margin:64px 0 6px}
+p{max-width:66ch;margin:0 0 18px;color:var(--soft)}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--mid);outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:end;margin:20px 0 14px}
+.pick{display:flex;border:1px solid var(--far);border-radius:8px;overflow:hidden;background:#fff}
+.pick button{border:0;background:none;padding:9px 16px;cursor:pointer}
+.pick button[aria-pressed=true]{background:var(--near);color:#fff}
+.play{border:0;background:var(--near);color:#fff;border-radius:8px;padding:10px 20px;cursor:pointer}
+label.f{display:grid;gap:3px;font-size:15px;color:var(--soft)}
+label.f input{border:1px solid var(--far);border-radius:8px;padding:8px 11px;background:#fff;color:var(--ink);width:260px;max-width:100%}
+
+/* stage */
+.stage{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:10px;background:#b9c9d3;container-type:inline-size}
+.desk{position:absolute;inset:0;background:linear-gradient(#7d9bb0,#c5b9a5);transition:filter 1.5s,transform 1.5s}
+.win{position:absolute;background:#fff;border-radius:6px;box-shadow:0 1cqw 3cqw #17304455;padding:4cqw 2cqw;overflow:hidden;color:#456;font-size:1.25cqw;line-height:1.8}
+.win:before{content:"";position:absolute;inset:0 0 auto;height:2.4cqw;background:#dfe6ea}
+.task{position:absolute;inset:auto 0 0;height:4cqw;background:#e9eff2dd}
+.on .desk{filter:blur(1.6cqw) saturate(.8);transform:scale(1.05)}
+.veil{position:absolute;inset:0;opacity:0;transition:opacity 1.5s;pointer-events:none}
+.on .veil{opacity:1;pointer-events:auto}
+.stage:not(.on) .desk,.stage:not(.on) .veil{transition-duration:.4s}
+.scene{position:absolute;inset:0;display:none}
+[data-look=hills] .hills,[data-look=blink] .blink,[data-look=now] .now{display:block}
+.scene svg.full{position:absolute;inset:0;width:100%;height:100%}
+.hills .copy{position:absolute;left:8cqw;top:11cqw;color:var(--deep)}
+.big{font-size:4.3cqw;line-height:1.12;font-weight:600;letter-spacing:-.012em;max-width:60cqw;overflow-wrap:anywhere;text-wrap:balance}
+.sub{font-size:2.1cqw;margin-top:1cqw}
+.acts{display:flex;gap:1.2cqw;margin-top:3cqw}
+.acts button{font-size:1.6cqw;padding:.8cqw 1.9cqw;border-radius:99cqw;border:0;cursor:pointer}
+.hills .acts button{background:var(--near);color:#fff}
+.hills .acts button+button{background:#ffffffb0;color:var(--deep)}
+.left{position:absolute;right:8cqw;bottom:4.6cqw;color:#e9f0f4;font-size:2.1cqw;font-variant-numeric:tabular-nums}
+.blink{background:#172b3dd9;color:var(--haze);text-align:center}
+.blink .eye{width:26cqw;display:block;margin:6.5cqw auto 2.4cqw}
+.blink .big{margin:auto;max-width:80cqw;font-size:3.7cqw}
+.blink .acts{justify-content:center}
+.blink .acts button{background:#ffffff24;color:#fff}
+.blink .left{position:static;margin-top:2cqw}
+.lid{transform-origin:100px 50px;animation:lid 5s infinite ease-in-out}
+@keyframes lid{0%,62%,100%{transform:scaleY(1)}76%,84%{transform:scaleY(.04)}}
+.now{background:#14201cb8;color:#dce8e2;text-align:center;padding-top:14cqw;font-family:Inter,"Segoe UI",sans-serif}
+.now .big{font-size:2.5cqw;font-weight:400;margin:auto}.now .sub{font-size:1.6cqw}
+.now .n{font-size:7cqw;line-height:1.3}
+.now .acts{justify-content:center;margin-top:1cqw}.now .acts button{border-radius:0;background:#2a3f38;color:#dce8e2}
+
+/* small pieces */
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,300px);gap:56px;align-items:start}
+.card{width:380px;max-width:100%;border-radius:12px;overflow:hidden;background:var(--deep);color:var(--haze);position:relative;padding:20px 22px 74px;box-shadow:0 14px 40px #1730443d}
+.card svg{position:absolute;right:20px;bottom:15px;width:72px}
+.card b{display:block;font-size:20px;line-height:1.2;font-weight:600;padding-right:60px;overflow-wrap:anywhere}
+.card .t{position:absolute;right:22px;top:18px;font-variant-numeric:tabular-nums}
+.card .row{position:absolute;left:22px;bottom:16px;display:flex;gap:8px}
+.card button{border:0;border-radius:99px;padding:6px 16px;font-size:15px;background:#ffffff24;color:#fff;cursor:pointer}
+.menu{background:#f9fafb;border:1px solid #cfd8de;border-radius:8px;padding:5px;width:270px;font:14px/1.3 "Segoe UI",sans-serif;box-shadow:0 10px 28px #17304430}
+.menu div{padding:7px 12px;border-radius:5px;display:flex;justify-content:space-between}
+.menu div:hover{background:#e6edf1}.menu .s{color:#5b6b77;pointer-events:none}.menu hr{border:0;border-top:1px solid #dbe2e6;margin:5px 0}
+
+.set{background:#fff;border-radius:10px;box-shadow:0 18px 50px #17304433;max-width:760px;overflow:hidden}
+.set header{padding:13px 22px;background:var(--haze);font-size:15px}
+.set .in{padding:10px 28px 26px}
+.set section{padding:20px 0;border-bottom:1px solid #dfe7eb}
+.set section:last-child{border:0;padding-bottom:0}
+.set h3{margin:0 0 12px;font-size:18px;font-weight:600}
+.line{display:flex;align-items:center;gap:16px;justify-content:space-between;margin:10px 0;min-height:36px}
+.line input[type=range]{flex:1;max-width:260px;accent-color:var(--near)}
+.num{width:76px;border:1px solid var(--far);border-radius:7px;padding:5px 8px;text-align:right}
+.unit{width:62px;color:var(--soft)}
+.grow{flex:1}
+.line input[type=text]{width:380px;max-width:60%;border:1px solid var(--far);border-radius:7px;padding:6px 10px}
+.sw{appearance:none;width:44px;height:25px;border-radius:99px;background:#a9b9c4;position:relative;cursor:pointer;margin:0;flex:none}
+.sw:after{content:"";position:absolute;width:19px;height:19px;border-radius:50%;background:#fff;left:3px;top:3px;transition:left .15s}
+.sw:checked{background:var(--near)}.sw:checked:after{left:22px}
+.apps{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:8px}
+.apps[hidden]{display:none}.apps label{display:flex;gap:8px;align-items:center}
+.apps input{accent-color:var(--near);width:17px;height:17px}
+small{color:var(--soft);font-size:15px}
+@media(max-width:820px){.pair{grid-template-columns:1fr}.line{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){.lid{animation:none}.desk,.veil{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>Give your eyes some distance</h1>
+<p>Mockups for the break screen, popup, tray menu and a new settings window. Nothing here is built yet. Try the buttons, and type your own words to see how they look.</p>
+
+<div class="bar">
+  <div class="pick" id="look" role="group" aria-label="Design">
+    <button data-v="blink" aria-pressed="true">Blink along (chosen)</button>
+    <button data-v="hills" aria-pressed="false">Sunset hills</button>
+    <button data-v="now" aria-pressed="false">Current</button>
+  </div>
+  <button class="play" id="play">Play a 20-second break</button>
+</div>
+
+<div class="stage on" id="stage" data-look="blink">
+  <div class="desk">
+    <div class="win" style="left:6%;top:9%;width:54%;height:68%">Quarterly notes<br>The meeting moved to Thursday at 3 pm. Please bring the numbers from last month and one idea for the spring plan.<br><br>Things still open<br>Budget for the new screens<br>Who writes the summary</div>
+    <div class="win" style="left:50%;top:24%;width:43%;height:58%;background:#20303d;color:#a9c2b5">fn main() {<br>&nbsp; let plan = load();<br>&nbsp; for item in plan {<br>&nbsp;&nbsp;&nbsp; item.check();<br>&nbsp; }<br>}</div>
+    <div class="task"></div>
+  </div>
+  <div class="veil">
+    <div class="scene hills">
+      <svg class="full" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true">
+        <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c3d3dd" stop-opacity=".84"/><stop offset=".62" stop-color="#e8e3d6" stop-opacity=".9"/></linearGradient></defs>
+        <rect width="1600" height="900" fill="url(#sky)"/>
+        <circle class="sun" cx="1130" cy="300" r="74" fill="#f4cf8a"/>
+        <path fill="#b3c5d1" d="M0 610C180 540 300 590 470 560S760 470 930 545s290-20 420 10 180-25 250-30V900H0Z"/>
+        <path fill="#84a0b4" d="M0 690c150-60 270-10 430-20s260-90 430-40 270 60 430 10 220-20 310 10V900H0Z"/>
+        <path fill="#4f708a" d="M0 745c210 20 330-60 520-30s320 60 520 20 380-50 560 10V900H0Z"/>
+        <path fill="#223c52" d="M0 830c260-50 420 10 700-10s560-70 900-20V900H0Z"/>
+      </svg>
+      <div class="copy"><div class="big" data-t></div><div class="sub" data-s></div>
+        <div class="acts"><button>Snooze (S)</button><button>Skip (Esc)</button></div></div>
+      <div class="left"><span data-n>14</span> seconds left</div>
+    </div>
+    <div class="scene blink">
+      <svg class="eye" viewBox="0 0 200 100" aria-hidden="true">
+        <defs><clipPath id="al"><path class="lid" d="M4 50Q100-34 196 50Q100 134 4 50Z"/></clipPath></defs>
+        <g clip-path="url(#al)"><rect width="200" height="100" fill="#dbe4e9"/><circle cx="100" cy="50" r="33" fill="#5f7f99"/><circle cx="100" cy="50" r="15" fill="#172b3d"/><circle cx="111" cy="39" r="6" fill="#f4cf8a"/></g>
+        <path d="M4 50Q100 134 196 50" fill="none" stroke="#9db4c5" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <div class="big" data-t></div><div class="sub" data-s></div>
+      <div class="left"><span data-n>14</span> seconds left</div>
+      <div class="acts"><button>Snooze (S)</button><button>Skip (Esc)</button></div>
+    </div>
+    <div class="scene now"><div class="big" data-t></div><div class="sub" data-s></div><div class="n" data-n>14</div>
+      <div class="acts"><button>Snooze (S)</button><button>Skip (Esc)</button></div></div>
+  </div>
+</div>
+<div class="bar">
+  <label class="f">First line<input id="t" value="Look at something 20 feet (6&nbsp;m) away"></label>
+  <label class="f">Second line<input id="s" value="Blink slowly"></label>
+</div>
+
+<div class="pair">
+  <div>
+    <h2>Popup</h2>
+    <p>For when you want a nudge without losing your screen. It sits in the bottom-right corner.</p>
+    <div class="card"><b data-t></b><span data-s></span><span class="t"><span data-n>14</span> s</span>
+      <svg viewBox="0 0 200 100" aria-hidden="true"><defs><clipPath id="al2"><path class="lid" d="M4 50Q100-34 196 50Q100 134 4 50Z"/></clipPath></defs><g clip-path="url(#al2)"><rect width="200" height="100" fill="#dbe4e9"/><circle cx="100" cy="50" r="33" fill="#5f7f99"/><circle cx="100" cy="50" r="15" fill="#172b3d"/></g><path d="M4 50Q100 134 196 50" fill="none" stroke="#9db4c5" stroke-width="5" stroke-linecap="round"/></svg>
+      <div class="row"><button>Snooze</button><button>Skip</button></div></div>
+  </div>
+  <div>
+    <h2>Tray menu</h2>
+    <p>Only what you need often.</p>
+    <div class="menu"><div class="s">Next break in 12 min</div><div>Take a break now</div><div>Pause <span>›</span></div><hr><div>Break every <span>20 min ›</span></div><hr><div>Settings</div><div>Quit</div></div>
+  </div>
+</div>
+
+<h2>Settings window</h2>
+<p>Replaces editing a text file, though the file still works. Changes save as you make them. Like the break screen, it only uses memory while it is open.</p>
+<div class="set"><header>eyeprotect settings</header><div class="in">
+  <section><h3>Breaks</h3>
+    <div class="line"><span class="grow">Take a break every</span><input type="range" min="1" max="120" value="20" data-link="a" aria-label="Break every, minutes"><input class="num" id="a" value="20" aria-label="Minutes"><span class="unit">minutes</span></div>
+    <div class="line"><span class="grow">Rest for</span><input type="range" min="5" max="300" value="20" data-link="b" aria-label="Rest for, seconds"><input class="num" id="b" value="20" aria-label="Seconds"><span class="unit">seconds</span></div>
+    <div class="line"><span>Show it as</span><div class="pick" role="group" aria-label="Break style"><button aria-pressed="true">Full screen</button><button aria-pressed="false">Popup</button></div></div>
+  </section>
+  <section><h3>Your words</h3>
+    <div class="line"><label for="w1">First line</label><input id="w1" type="text" data-mirror="t"></div>
+    <div class="line"><label for="w2">Second line</label><input id="w2" type="text" data-mirror="s"></div>
+    <div class="line"><label for="w3">Reminder 10 seconds before</label><input id="w3" type="text" value="Eye break in 10 seconds"></div>
+  </section>
+  <section><h3>When to wait</h3>
+    <div class="line"><label for="fs">Wait while something is fullscreen</label><input class="sw" id="fs" type="checkbox" checked></div>
+    <div class="line"><label for="ap">Pause while I use certain apps<br><small>Off by default. The countdown stops while one is in front.</small></label><input class="sw" id="ap" type="checkbox"></div>
+    <div id="apps" hidden><small>Tick any app you have open:</small>
+      <div class="apps" id="list"><label><input type="checkbox" checked>PowerPoint</label><label><input type="checkbox">Zoom</label><label><input type="checkbox">Google Chrome</label><label><input type="checkbox">Spotify</label><label><input type="checkbox" checked>Minecraft <small>(not open now)</small></label></div>
+      <div class="line"><small class="grow">Not listed? Pick the app or its desktop shortcut.</small><button class="pick" id="add" style="padding:7px 16px;cursor:pointer">Add another app…</button></div></div>
+  </section>
+  <section><h3>More</h3>
+    <div class="line"><label for="lb">Long breaks: 5 minutes after every 60 minutes of work</label><input class="sw" id="lb" type="checkbox"></div>
+    <div class="line"><label for="wh">Only during working hours</label><input class="sw" id="wh" type="checkbox"></div>
+    <div class="line"><label for="so">Play a sound when a break ends</label><input class="sw" id="so" type="checkbox"></div>
+    <div class="line"><label for="st">Strict mode: hide Snooze and Skip</label><input class="sw" id="st" type="checkbox"></div>
+    <div class="line"><label for="lo">Start when I sign in</label><input class="sw" id="lo" type="checkbox"></div>
+  </section>
+</div></div>
+</main>
+<script>
+const $=q=>document.querySelector(q),all=q=>[...document.querySelectorAll(q)],stage=$('#stage'),TOTAL=20;let timer,off;
+all('.pick').forEach(p=>p.onclick=e=>{const b=e.target.closest('button');if(!b)return;p.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));if(p.id==='look')stage.dataset.look=b.dataset.v});
+function words(){for(const k of['t','s']){all(`[data-${k}]`).forEach(e=>e.textContent=$('#'+k).value);const m=$(`[data-mirror=${k}]`);if(document.activeElement!==m)m.value=$('#'+k).value}}
+$('#t').oninput=$('#s').oninput=words;all('[data-mirror]').forEach(m=>m.oninput=()=>{$('#'+m.dataset.mirror).value=m.value;words()});words();
+function show(left){all('[data-n]').forEach(e=>e.textContent=Math.ceil(left));$('.sun').setAttribute('cy',210+430*(1-left/TOTAL))}
+function end(){clearInterval(timer);stage.classList.remove('on');clearTimeout(off);off=setTimeout(()=>{show(14);stage.classList.add('on')},2500)}
+$('#play').onclick=()=>{clearInterval(timer);clearTimeout(off);stage.classList.remove('on');show(TOTAL);setTimeout(()=>{stage.classList.add('on');const s=performance.now();timer=setInterval(()=>{const left=TOTAL-(performance.now()-s)/1000;left<=0?end():show(left)},100)},900)};
+all('.acts button').forEach(b=>b.onclick=end);show(14);
+all('[data-link]').forEach(r=>{const n=$('#'+r.dataset.link);r.oninput=()=>n.value=r.value;n.oninput=()=>r.value=n.value});
+const more=['Steam','OBS Studio','Discord'];$('#add').onclick=()=>{const n=more.shift();if(!n)return;const l=document.createElement('label');l.innerHTML='<input type="checkbox" checked>'+n+' <small>(just added)</small>';$('#list').append(l);if(!more.length)$('#add').disabled=true};
+$('#ap').onchange=e=>$('#apps').hidden=!e.target.checked;
+</script>
+</body>
+</html>
