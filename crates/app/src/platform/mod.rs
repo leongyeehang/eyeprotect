@@ -9,10 +9,14 @@ use std::{
     time::Duration,
 };
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(not(windows))]
 mod unsupported;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "macos")]
+pub use macos::run;
 #[cfg(not(windows))]
 pub use unsupported::*;
 #[cfg(windows)]

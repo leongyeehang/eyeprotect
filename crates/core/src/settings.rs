@@ -33,7 +33,7 @@ snooze_limit = 0
 # Play a sound when a break ends: true or false.
 sound = false
 
-# Your own sound (.wav or .mp3) instead of the Windows one. An empty text ("") means none.
+# Your own sound (.wav or .mp3) instead of the system's. An empty text ("") means none.
 sound_file = ""
 
 # Your own picture behind a full screen break, instead of the blur. "" means none.

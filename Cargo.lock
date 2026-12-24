@@ -356,6 +356,10 @@ version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "eyeprotect-core",
+ "libc",
+ "objc2 0.5.3",
+ "objc2-app-kit",
+ "objc2-foundation 0.2.2",
  "softbuffer",
  "windows",
  "windows-sys 0.101.0",

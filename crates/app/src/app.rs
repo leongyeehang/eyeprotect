@@ -132,7 +132,7 @@ impl<S: System> App<S> {
             }
             Action::StartAtLogin(on) => {
                 if let Err(e) = self.system.set_start_at_login(on) {
-                    let text = "Windows did not allow changing the start at sign-in";
+                    let text = "Could not change the start at sign-in";
                     return Request::Tell(format!("{text}: {e}"));
                 }
             }
@@ -286,6 +286,18 @@ impl<S: System> App<S> {
     /// One line for the tray tooltip.
     pub fn status(&self) -> String {
         menu::status(self.engine.state(), self.engine.until_break(), self.reason())
+    }
+
+    /// Time until the break during its warning, for a countdown. Nothing if the user removed
+    /// the reminder.
+    pub fn warning_left(&self) -> Option<Duration> {
+        let State::Warning { until, kind } = self.engine.state() else { return None };
+        let words = &self.store.settings().messages;
+        let reminder = match kind {
+            BreakKind::Short => &words.short_reminder,
+            BreakKind::Long => &words.long_reminder,
+        };
+        (!reminder.is_empty()).then(|| until.saturating_sub(self.system.now()))
     }
 
     /// Whether breaks are currently not being counted down.
@@ -795,6 +807,21 @@ mod tests {
         let fake = r.fake.borrow();
         assert_eq!(fake.warnings, ["Soon", "Big one soon"]);
         assert_eq!((fake.breaks[1].title.as_str(), fake.breaks[1].text.as_str()), ("Walk", ""));
+    }
+
+    #[test]
+    fn warning_counts_down_to_the_break() {
+        let mut r = Rig::new("break_every_minutes = 1");
+        r.run(49);
+        assert_eq!(r.app.warning_left(), None);
+        r.run(4);
+        assert_eq!(r.app.warning_left(), Some(Duration::from_secs(7)));
+        r.run(7);
+        assert_eq!((r.breaks(), r.app.warning_left()), (1, None));
+
+        let mut r = Rig::new("break_every_minutes = 1\n[messages]\nshort_reminder = ''");
+        r.run(53);
+        assert_eq!(r.app.warning_left(), None, "the user removed the reminder");
     }
 
     #[test]
