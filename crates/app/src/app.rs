@@ -35,7 +35,9 @@ const NEXT_UPDATE_CHECK: Duration = Duration::from_secs(24 * 3600);
 const UPDATE_RETRY: Duration = Duration::from_secs(3600);
 
 /// Long enough to follow one slow blink.
-const NOTE_LENGTH: Duration = Duration::from_secs(6);
+const BLINK_NOTE: Duration = Duration::from_secs(6);
+/// Rarer than the blink note, and moving takes longer than blinking.
+const POSTURE_NOTE: Duration = Duration::from_secs(10);
 
 const LOG_LIMIT: u64 = 64 * 1024;
 
@@ -428,18 +430,18 @@ impl<S: System> App<S> {
             }
             Some(Effect::Nudge(nudge)) => {
                 let settings = self.store.settings();
-                let title = match nudge {
-                    Nudge::Blink => settings.messages.blink.clone(),
-                    Nudge::Posture => settings.messages.posture.clone(),
+                let (title, length) = match nudge {
+                    Nudge::Blink => (settings.messages.blink.clone(), BLINK_NOTE),
+                    Nudge::Posture => (settings.messages.posture.clone(), POSTURE_NOTE),
                 };
                 let on_call = settings.hold_during_calls && self.system.calling_app().is_some();
                 if !title.is_empty() && !on_call {
                     self.system.show_note(&BreakArgs {
-                        length: NOTE_LENGTH,
+                        length,
                         kind: BreakKind::Short,
                         strict: false,
                         snooze: false,
-                        note: true,
+                        note: Some(nudge),
                         style: BreakStyle::Popup,
                         title,
                         text: String::new(),
@@ -461,7 +463,7 @@ impl<S: System> App<S> {
                     kind,
                     strict,
                     snooze,
-                    note: false,
+                    note: None,
                     guide: kind == BreakKind::Long && settings.long_breaks.exercises,
                     picture: settings.background_picture.clone(),
                     style,
@@ -673,7 +675,7 @@ mod tests {
             kind: BreakKind::Short,
             strict: false,
             snooze: true,
-            note: false,
+            note: None,
             guide: false,
             picture: String::new(),
             style: BreakStyle::Fullscreen,
@@ -970,9 +972,10 @@ mod tests {
             let checks = r.fake.borrow().call_checks.get();
             (checks, r.breaks())
         };
-        let on = "hold_during_calls = true";
-        assert_eq!(checks(on), (2, 1), "before the warning and before the break");
-        assert_eq!(checks(""), (0, 1));
+        let quiet = "[blink_reminders]\nenabled = false\n[posture_reminders]\nenabled = false";
+        let on = format!("hold_during_calls = true\n{quiet}");
+        assert_eq!(checks(&on), (2, 1), "before the warning and before the break");
+        assert_eq!(checks(quiet), (0, 1));
     }
 
     #[test]
@@ -1066,7 +1069,7 @@ mod tests {
         let note = r.fake.borrow().notes[0].clone();
         assert_eq!(
             (note.title.as_str(), note.note, note.style),
-            ("Blink!", true, BreakStyle::Popup)
+            ("Blink!", Some(Nudge::Blink), BreakStyle::Popup)
         );
         r.fake.borrow_mut().call = "teams.exe";
         r.run(5 * MIN);
@@ -1074,6 +1077,18 @@ mod tests {
         let mut r = Rig::new(&settings.replace("Blink!", ""));
         r.run(10 * MIN);
         assert_eq!(r.fake.borrow().notes.len(), 0, "no words, no reminder");
+    }
+
+    #[test]
+    fn the_posture_note_stays_longer_than_the_blink_note() {
+        let mut r = Rig::new(
+            "break_every_minutes = 60\n[blink_reminders]\nenabled = true\nevery_minutes = 20\n\
+             [posture_reminders]\nenabled = true\nevery_minutes = 30",
+        );
+        r.run(35 * MIN);
+        let fake = r.fake.borrow();
+        let seen: Vec<_> = fake.notes.iter().map(|n| (n.note, n.length.as_secs())).collect();
+        assert_eq!(seen, [(Some(Nudge::Blink), 6), (Some(Nudge::Posture), 10)]);
     }
 
     #[test]

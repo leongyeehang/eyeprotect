@@ -3,6 +3,7 @@ use super::{
     blur::{Image, BACKGROUND},
     text::{Fitted, Fonts, Weight, LINE_HEIGHT},
 };
+use eyeprotect_core::engine::Nudge;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ButtonId {
@@ -34,8 +35,8 @@ pub struct View<'a> {
     pub popup: bool,
     pub strict: bool,
     pub snooze: bool,
-    /// Only the title and the eye, in a window the size of `NOTE`.
-    pub note: bool,
+    /// Only the title and a picture, in a window the size of `NOTE`.
+    pub note: Option<Nudge>,
     pub seconds_left: u64,
     pub hold_progress: f32,
     /// From nearly 0.0 to 1.0.
@@ -75,7 +76,23 @@ const LOWER_LID: u32 = 0x9DB4C5;
 const BUTTON: f32 = 0.14;
 const BUTTON_FILL: f32 = 0.24;
 
+/// Thick lines through these points, painted in order: colour, half the thickness, points.
+/// A single place is written twice, which makes a dot.
+type Stroke = (u32, f32, &'static [(f32, f32)]);
+const PERSON: &[Stroke] = &[
+    // Chair: back and seat, then its foot.
+    (IRIS, 3.0, &[(76.0, 32.0), (76.0, 73.0), (40.0, 73.0)]),
+    (IRIS, 3.0, &[(58.0, 73.0), (58.0, 95.0)]),
+    (IRIS, 3.0, &[(44.0, 95.0), (72.0, 95.0)]),
+    // Legs, back, head and arm.
+    (EYE_WHITE, 6.0, &[(60.0, 62.0), (28.0, 62.0), (28.0, 92.0), (20.0, 92.0)]),
+    (EYE_WHITE, 8.0, &[(60.0, 37.0), (60.0, 60.0)]),
+    (EYE_WHITE, 10.0, &[(58.0, 13.0), (58.0, 13.0)]),
+    (LOWER_LID, 3.5, &[(59.0, 38.0), (52.0, 52.0), (34.0, 50.0)]),
+];
+
 struct Layout {
+    /// The eye, or the picture that takes its place.
     eye: Rect,
     title: Fitted,
     text: Fitted,
@@ -93,7 +110,7 @@ struct Layout {
 impl Layout {
     fn new(width: u32, height: u32, v: &View) -> Layout {
         let (w, h) = (width as f32, height as f32);
-        let full = match (v.note, v.popup) {
+        let full = match (v.note.is_some(), v.popup) {
             (true, _) => NOTE,
             (false, true) => POPUP,
             (false, false) => FULL,
@@ -119,11 +136,12 @@ impl Layout {
             ids.iter().map(&mut place).collect::<Vec<_>>()
         };
 
-        if v.note {
+        if v.note.is_some() {
             let title = fit(v.title, Weight::SemiBold, 18.0, 206.0, 64.0);
+            let (pw, ph) = if v.note == Some(Nudge::Posture) { (64.0, 64.0) } else { (68.0, 34.0) };
             let nowhere = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
             return Layout {
-                eye: Rect { x: w - 88.0 * s, y: h / 2.0 - 17.0 * s, w: 68.0 * s, h: 34.0 * s },
+                eye: Rect { x: w - (20.0 + pw) * s, y: (h - ph * s) / 2.0, w: pw * s, h: ph * s },
                 title_top: (h - title.height()) / 2.0,
                 title,
                 text: fit("", Weight::Regular, 16.0, 1.0, 1.0),
@@ -216,7 +234,11 @@ pub fn draw(buf: &mut [u32], width: u32, height: u32, view: &View, part: Part) -
     let clip = Clip::around(area, width as usize, height as usize);
     let mut canvas = Canvas { buf, width: width as usize, height: height as usize, clip };
     canvas.background(view.background);
-    canvas.eye(layout.eye, view.eye_open, view.gaze, !view.popup);
+    if view.note == Some(Nudge::Posture) {
+        canvas.person(layout.eye);
+    } else {
+        canvas.eye(layout.eye, view.eye_open, view.gaze, !view.popup);
+    }
 
     let align = if layout.centered { 0.5 } else { 0.0 };
     for (words, top, weight) in [
@@ -230,7 +252,7 @@ pub fn draw(buf: &mut [u32], width: u32, height: u32, view: &View, part: Part) -
         }
     }
 
-    if view.note {
+    if view.note.is_some() {
         return clip;
     }
     let c = layout.countdown;
@@ -247,6 +269,14 @@ pub fn draw(buf: &mut [u32], width: u32, height: u32, view: &View, part: Part) -
         canvas.text(view.fonts, words, Weight::Regular, layout.label, at, 0.5);
     }
     clip
+}
+
+/// How far a point is from the line between two others.
+fn to_line((x, y): (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = (dx * dx + dy * dy).max(f32::EPSILON);
+    let along = (((x - a.0) * dx + (y - a.1) * dy) / length).clamp(0.0, 1.0);
+    (x - a.0 - along * dx).hypot(y - a.1 - along * dy)
 }
 
 fn iris_area(eye: Rect, from: (f32, f32), to: (f32, f32)) -> Rect {
@@ -380,6 +410,20 @@ impl Canvas<'_> {
         });
     }
 
+    /// Someone sitting upright on a chair, from the side, on a 100 by 100 grid.
+    fn person(&mut self, r: Rect) {
+        let unit = r.w / 100.0;
+        for (color, radius, points) in PERSON {
+            self.each(r, |px, py, pixel| {
+                let (x, y) = ((px - r.x) / unit, (py - r.y) / unit);
+                let lines = points.windows(2).map(|p| to_line((x, y), p[0], p[1]));
+                let distance = lines.fold(f32::MAX, f32::min);
+                let cover = ((radius - distance) * unit + 0.5).clamp(0.0, 1.0);
+                *pixel = blend(*pixel, *color, cover);
+            });
+        }
+    }
+
     /// A pill that lightens what is behind it, more strongly up to `filled`.
     fn button(&mut self, r: Rect, filled: f32) {
         let radius = r.h / 2.0;
@@ -470,7 +514,7 @@ mod tests {
             popup: false,
             strict: false,
             snooze: true,
-            note: false,
+            note: None,
             seconds_left: 14,
             hold_progress: 0.0,
             eye_open: 1.0,
@@ -529,15 +573,39 @@ mod tests {
             let fonts = Fonts::for_text(title);
             for scale in [1, 2, 3] {
                 let (w, h) = (NOTE.0 as u32 * scale, NOTE.1 as u32 * scale);
-                let v = View { title, note: true, popup: true, ..view(&fonts) };
-                let l = Layout::new(w, h, &v);
-                assert!(l.title_top >= 0.0 && l.title.height() <= h as f32, "{title}");
-                let wide = |line: &String| fonts.width(line, Weight::SemiBold, l.title.size);
-                assert!(l.title.lines.iter().all(|t| l.words_x + wide(t) <= l.eye.x), "{title}");
-                assert!(buttons(w, h, &v).is_empty());
-                assert_ne!(paint(w, h, &v), vec![BACKGROUND; (w * h) as usize]);
+                for note in [Nudge::Blink, Nudge::Posture] {
+                    let v = View { title, note: Some(note), popup: true, ..view(&fonts) };
+                    let l = Layout::new(w, h, &v);
+                    assert!(l.title_top >= 0.0 && l.title.height() <= h as f32, "{title}");
+                    let wide = |line: &String| fonts.width(line, Weight::SemiBold, l.title.size);
+                    assert!(
+                        l.title.lines.iter().all(|t| l.words_x + wide(t) <= l.eye.x),
+                        "{title}"
+                    );
+                    assert!(buttons(w, h, &v).is_empty());
+                    let blank = View { title: "", ..v };
+                    let (l, pixels) = (Layout::new(w, h, &blank), paint(w, h, &blank));
+                    let drawn = |i: &usize| pixels[*i] != BACKGROUND;
+                    let places: Vec<_> = (0..pixels.len()).filter(drawn).collect();
+                    assert!(!places.is_empty());
+                    for i in places {
+                        let (x, y) = (i % w as usize, i / w as usize);
+                        assert!(l.eye.contains(x as f32 + 0.5, y as f32 + 0.5), "{note:?} {x},{y}");
+                    }
+                }
             }
         }
+    }
+
+    #[test]
+    fn the_posture_note_shows_a_person_who_does_not_blink() {
+        let fonts = Fonts::for_text("");
+        let note = |note, eye_open| {
+            let v = View { title: "", note: Some(note), popup: true, eye_open, ..view(&fonts) };
+            paint(NOTE.0 as u32, NOTE.1 as u32, &v)
+        };
+        assert!(note(Nudge::Posture, 1.0) != note(Nudge::Blink, 1.0), "same picture");
+        assert!(note(Nudge::Posture, 1.0) == note(Nudge::Posture, 0.04), "blinks");
     }
 
     #[test]

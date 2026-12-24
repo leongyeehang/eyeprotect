@@ -69,13 +69,13 @@ end = "17:30"
 # A small note between breaks that disappears by itself.
 [blink_reminders]
 # true or false.
-enabled = false
+enabled = true
 # Minutes between them: 1 to 120.
-every_minutes = 5
+every_minutes = 3
 
 [posture_reminders]
 # true or false.
-enabled = false
+enabled = true
 # Minutes between them: 1 to 120.
 every_minutes = 30
 
@@ -260,8 +260,8 @@ impl Default for Settings {
             keep_history: false,
             scripts: Scripts::default(),
             snooze_limit: 0,
-            blink_reminders: Reminders { enabled: false, every: Duration::from_secs(5 * 60) },
-            posture_reminders: Reminders { enabled: false, every: Duration::from_secs(30 * 60) },
+            blink_reminders: Reminders { enabled: true, every: Duration::from_secs(3 * 60) },
+            posture_reminders: Reminders { enabled: true, every: Duration::from_secs(30 * 60) },
             shortcuts: Shortcuts::default(),
             check_for_updates: true,
             long_breaks: LongBreaks {
@@ -604,6 +604,14 @@ mod tests {
     #[test]
     fn default_file_matches_defaults() {
         assert_eq!(Settings::parse(DEFAULT_FILE), Ok(Settings::default()));
+    }
+
+    #[test]
+    fn small_reminders_start_on_and_no_app_is_chosen() {
+        let s = Settings::default();
+        assert_eq!(s.blink_reminders, Reminders { enabled: true, every: mins(3) });
+        assert_eq!(s.posture_reminders, Reminders { enabled: true, every: mins(30) });
+        assert_eq!(s.pause_for_apps, PauseForApps { enabled: false, apps: vec![] });
     }
 
     #[test]

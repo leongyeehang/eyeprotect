@@ -27,6 +27,7 @@
 
 - **System:** Windows 11 Pro, build 26300, 20 logical processors. CPU is a share of all of them.
 - **Method:** `scripts/measure-footprint.ps1`: 5 minutes to settle, then 10 minutes of samples, with no break showing. Default settings, except that Stretchly's short break interval was set to 60 minutes so that no break interrupted the run.
+- **To repeat it with 0.3.0 or later:** turn off both small reminders first. They are on by default since then, and each one starts a short-lived second process, which stops the script.
 - **Limits:** one PC, one run each. Sane Break and Stretchly were measured together, and the finished eyeprotect later the same day on its own. An earlier eyeprotect build measured alongside them used 1.49 MB.
 - **After using the tray menu:** at most 1.59 MB while opening it 40 times, and 1.50 MB at the end.
 - **Pausing for chosen apps:** no measurable difference in a short test with two apps chosen.

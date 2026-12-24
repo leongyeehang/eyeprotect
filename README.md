@@ -10,7 +10,7 @@ A tiny break reminder for your eyes. Every 20 minutes it asks you to look at som
 | Sane Break 0.10.8 | 45.7 MB | 0.006% |
 | Stretchly 1.22.1 | 183.2 MB | 0.017% |
 
-Measured on one Windows 11 PC. See [how, and the limits](docs/footprint.md). A full screen break on a 4K monitor briefly uses about 34 MB more.
+Measured on one Windows 11 PC, with the small reminders off. See [how, and the limits](docs/footprint.md). A full screen break on a 4K monitor briefly uses about 34 MB more.
 
 ## Features
 
@@ -21,7 +21,7 @@ Measured on one Windows 11 PC. See [how, and the limits](docs/footprint.md). A f
 - **Knows when you are busy:** can wait for calls and Do Not Disturb, and notice that you are watching a video instead of being away. Off by default.
 - **Pauses for the apps you choose:** the countdown stops while one of them is in front, for games or presenting. Off by default.
 - **Snooze, skip or pause** whenever you need to, also with keyboard shortcuts of your choice.
-- **Small reminders** to blink and to sit up between breaks. They go away by themselves. Off by default.
+- **Small reminders** between breaks: to blink every 3 minutes, and to sit up every 30. They go away by themselves, and you can turn them off.
 - **Your look and sound:** your own picture instead of the blur, and your own sound when a break ends.
 - **Optional:** long breaks with guided eye exercises, a snooze limit, working hours, a history of your breaks, start at login, and a strict mode without snooze and skip. In strict mode, holding Esc or the exit button for 5 seconds always gets you out.
 - **One-click updates:** when there is a new version, click the notification and it updates itself. You can turn the daily check off and look for updates only when you want to.

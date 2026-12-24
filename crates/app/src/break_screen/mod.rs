@@ -12,7 +12,10 @@ pub mod text;
 use crate::{cli::exit_code, platform::BreakArgs};
 use blur::Image;
 use draw::{ButtonId, Part, View};
-use eyeprotect_core::{engine::Outcome, settings::BreakStyle};
+use eyeprotect_core::{
+    engine::{Nudge, Outcome},
+    settings::BreakStyle,
+};
 use model::{Input, Model};
 use std::{
     num::NonZeroU32,
@@ -52,8 +55,8 @@ fn show(args: BreakArgs) -> Result<Outcome, Error> {
     let mut screen = Screen {
         model: Model::new(&args),
         fonts: Fonts::for_text(&format!("{}{}{}", args.title, args.text, guide::words())),
+        animate: args.note != Some(Nudge::Posture) && backdrop::animations_enabled(),
         args,
-        animate: backdrop::animations_enabled(),
         start: Instant::now(),
         panes: vec![],
         leaving: None,
@@ -119,7 +122,10 @@ impl Screen {
         let popup = self.args.style == BreakStyle::Popup;
         let mut places = vec![];
         if popup {
-            places.push(popup_place(el, if self.args.note { draw::NOTE } else { draw::POPUP })?);
+            places.push(popup_place(
+                el,
+                if self.args.note.is_some() { draw::NOTE } else { draw::POPUP },
+            )?);
         } else {
             let primary = el.primary_monitor();
             let mut monitors: Vec<_> = el.available_monitors().collect();
@@ -176,7 +182,7 @@ impl Screen {
                 backdrop::round_corners(&pane.window);
             }
             backdrop::show_transparent(&pane.window, n == 0 && !popup);
-            if self.args.note {
+            if self.args.note.is_some() {
                 backdrop::let_clicks_through(&pane.window);
             }
         }

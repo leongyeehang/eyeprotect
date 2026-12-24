@@ -1,4 +1,8 @@
-use eyeprotect_core::{engine::*, hours::LocalTime, settings::Settings};
+use eyeprotect_core::{
+    engine::*,
+    hours::LocalTime,
+    settings::{Reminders, Settings},
+};
 use std::time::Duration;
 use BreakKind::*;
 use Outcome::*;
@@ -15,6 +19,16 @@ const START: Effect =
 const START_LONG: Effect =
     Effect::StartBreak { kind: Long, length: mins(5), strict: false, snooze: true };
 
+/// The defaults without the small reminders, so that breaks can be seen alone.
+fn only_breaks() -> Settings {
+    let off = |every| Reminders { enabled: false, every };
+    Settings {
+        blink_reminders: off(mins(5)),
+        posture_reminders: off(mins(30)),
+        ..Settings::default()
+    }
+}
+
 struct Sim {
     engine: Engine,
     i: Inputs,
@@ -25,7 +39,7 @@ impl Sim {
         Sim::with(|_| {})
     }
     fn with(edit: impl FnOnce(&mut Settings)) -> Sim {
-        let mut settings = Settings::default();
+        let mut settings = only_breaks();
         edit(&mut settings);
         let local = LocalTime { weekday: 0, minute: 600 };
         let i = Inputs {
@@ -202,7 +216,7 @@ fn turning_hold_off_while_held_warns_at_once() {
     let mut s = Sim::new();
     s.i.fullscreen = true;
     s.run(mins(25));
-    let settings = Settings { hold_during_fullscreen: false, ..Settings::default() };
+    let settings = Settings { hold_during_fullscreen: false, ..only_breaks() };
     assert_eq!(s.send(Command::SetSettings(settings.into())), Some(WARN));
 }
 
@@ -409,7 +423,7 @@ fn break_ended_outside_a_break_is_ignored() {
 fn shorter_interval_warns_now() {
     let mut s = Sim::new();
     s.run(mins(15));
-    let settings = Settings { break_every: mins(10), ..Settings::default() };
+    let settings = Settings { break_every: mins(10), ..only_breaks() };
     assert_eq!(s.send(Command::SetSettings(settings.into())), Some(WARN));
 }
 
@@ -417,7 +431,7 @@ fn shorter_interval_warns_now() {
 fn longer_interval_keeps_progress() {
     let mut s = Sim::new();
     s.run(mins(15));
-    let settings = Settings { break_every: mins(30), ..Settings::default() };
+    let settings = Settings { break_every: mins(30), ..only_breaks() };
     assert_eq!(s.send(Command::SetSettings(settings.into())), None);
     assert_eq!(s.left(), Some(mins(15)));
 }
@@ -558,8 +572,7 @@ fn pausing_by_hand_beats_a_chosen_app() {
 fn a_longer_interval_calls_off_the_warning() {
     let mut s = Sim::new();
     s.run(mins(10));
-    let every =
-        |n| Command::SetSettings(Settings { break_every: mins(n), ..Settings::default() }.into());
+    let every = |n| Command::SetSettings(Settings { break_every: mins(n), ..only_breaks() }.into());
     s.send(every(4));
     s.run(secs(2));
     assert!(matches!(s.state(), State::Warning { .. }));
@@ -572,7 +585,7 @@ fn a_longer_interval_calls_off_the_warning() {
 fn other_changes_do_not_call_off_the_warning() {
     let mut s = Sim::new();
     s.run_to_warning();
-    s.send(Command::SetSettings(Settings { sound: true, ..Settings::default() }.into()));
+    s.send(Command::SetSettings(Settings { sound: true, ..only_breaks() }.into()));
     assert_eq!(s.run(secs(12)).len(), 1);
 }
 

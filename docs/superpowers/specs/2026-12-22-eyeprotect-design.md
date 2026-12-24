@@ -146,7 +146,7 @@ The pages of the settings window and what is on them were approved by the user i
 - **Calls (off by default, user's decision):** a due break is held until the call ends. The countdown keeps running. A helper process looks for a program that records through Windows audio, only shortly before a break or small reminder and when the user seems to be away. Windows' own list of microphone users is not updated for desktop apps on current builds, so it is not used. The camera is not checked.
 - **Videos (off, user's decision):** not counted as away while the display is kept on and a player reports that it is playing. Asked after 5 minutes without input, then every 5 minutes.
 - **Do Not Disturb (off):** holds a due break. Uses an undocumented Windows state, and counts as off if that is missing.
-- **Snooze limit, blink and posture reminders, shortcuts (off):** small reminders keep a minute away from breaks and never take clicks or focus. A refused shortcut shows in the tray menu.
+- **Snooze limit and shortcuts (off), blink and posture reminders (on since 0.3.0, every 3 and 30 minutes, user's request):** the blink note shows the eye for 6 seconds, the posture note a person sitting upright for 10. Small reminders keep a minute away from breaks and never take clicks or focus. A refused shortcut shows in the tray menu.
 - **Own picture:** a smaller copy is kept next to the settings, so breaks stay light and the original may move. It is darkened so that text stays readable on any picture. A missing picture falls back to the blur.
 - **Own sound:** played by a helper process, because the sound libraries would stay in the background app.
 - **Exercises (off):** five steps that share a long break equally. Only the iris is repainted while it moves.

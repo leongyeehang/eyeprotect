@@ -4,7 +4,7 @@ use crate::{
     update::Version,
 };
 use eyeprotect_core::{
-    engine::{BreakKind, Outcome},
+    engine::{BreakKind, Nudge, Outcome},
     settings::BreakStyle,
 };
 use std::time::Duration;
@@ -40,7 +40,7 @@ pub enum Mode {
 }
 
 pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
-    let (mut break_screen, mut strict, mut snooze, mut note) = (false, false, true, false);
+    let (mut break_screen, mut strict, mut snooze, mut note) = (false, false, true, None);
     let (mut length, mut kind, mut style) = (None, None, None);
     let (mut title, mut text, mut picture) = (String::new(), String::new(), String::new());
     let mut guide = false;
@@ -87,7 +87,13 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
             "--text" => text = value()?,
             "--strict" => strict = true,
             "--no-snooze" => snooze = false,
-            "--note" => note = true,
+            "--note" => {
+                note = Some(match value()?.as_str() {
+                    "blink" => Nudge::Blink,
+                    "posture" => Nudge::Posture,
+                    _ => return Err("--note must be blink or posture".into()),
+                })
+            }
             "--guide" => guide = true,
             "--picture" => picture = value()?,
             "--seconds" => {
@@ -146,12 +152,14 @@ pub fn to_args(b: &BreakArgs) -> Vec<String> {
     if !b.picture.is_empty() {
         args.extend(["--picture", &b.picture]);
     }
-    let flags = [
-        (b.strict, "--strict"),
-        (!b.snooze, "--no-snooze"),
-        (b.note, "--note"),
-        (b.guide, "--guide"),
-    ];
+    if let Some(note) = b.note {
+        let word = match note {
+            Nudge::Blink => "blink",
+            Nudge::Posture => "posture",
+        };
+        args.extend(["--note", word]);
+    }
+    let flags = [(b.strict, "--strict"), (!b.snooze, "--no-snooze"), (b.guide, "--guide")];
     for (on, arg) in flags {
         if on {
             args.push(arg);
@@ -190,7 +198,10 @@ pub fn outcome_from_code(code: u32) -> Option<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eyeprotect_core::{engine::BreakKind, settings::BreakStyle};
+    use eyeprotect_core::{
+        engine::{BreakKind, Nudge},
+        settings::BreakStyle,
+    };
     use std::time::Duration;
 
     fn parse(line: &str) -> Result<Mode, String> {
@@ -199,13 +210,14 @@ mod tests {
 
     #[test]
     fn args_round_trip() {
-        for (kind, style, strict) in [
-            (BreakKind::Short, BreakStyle::Fullscreen, false),
-            (BreakKind::Long, BreakStyle::Popup, true),
+        for (kind, style, strict, note) in [
+            (BreakKind::Short, BreakStyle::Fullscreen, false, None),
+            (BreakKind::Long, BreakStyle::Popup, true, Some(Nudge::Blink)),
+            (BreakKind::Short, BreakStyle::Popup, true, Some(Nudge::Posture)),
         ] {
             let length = Duration::from_secs(20);
             let (title, text) = ("Say \"hi\" --strict".into(), String::new());
-            let (snooze, note) = (strict, !strict);
+            let snooze = strict;
             let (guide, picture) = (strict, if strict { "a b.jpg" } else { "" }.to_string());
             let b = BreakArgs {
                 length,
@@ -275,6 +287,8 @@ mod tests {
             "--break-screen --seconds x --kind short --style popup",
             "--break-screen --seconds 5 --kind tiny --style popup",
             "--break-screen --seconds 5 --kind short --style",
+            "--break-screen --seconds 5 --kind short --style popup --note",
+            "--break-screen --seconds 5 --kind short --style popup --note sit",
         ] {
             assert!(parse(line).is_err(), "{line}");
         }

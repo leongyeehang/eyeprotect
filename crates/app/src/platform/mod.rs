@@ -1,5 +1,5 @@
 use eyeprotect_core::{
-    engine::BreakKind,
+    engine::{BreakKind, Nudge},
     hours::LocalTime,
     settings::{BreakStyle, Shortcuts},
     shortcut::Shortcut,
@@ -71,7 +71,7 @@ pub struct BreakArgs {
     /// Whether Snooze is offered.
     pub snooze: bool,
     /// A small reminder that only shows its title and cannot be clicked.
-    pub note: bool,
+    pub note: Option<Nudge>,
     /// Show eye exercises instead of the words.
     pub guide: bool,
     /// A picture to use instead of the blurred screen, or empty.

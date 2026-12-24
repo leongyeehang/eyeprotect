@@ -1,6 +1,8 @@
 //! Saves a picture of the break without opening a window:
 //! `cargo run --example render -- picture.bmp 1600x900 fullscreen 1.0 "Title" "Text" [strict]`
+//! The style is `fullscreen`, `popup`, or `blink` or `posture` for a small note.
 use eyeprotect::break_screen::{blur, draw, text::Fonts};
+use eyeprotect_core::engine::Nudge;
 use std::{env, fs, time::Instant};
 
 fn main() {
@@ -21,7 +23,12 @@ fn main() {
     };
     let desktop = blur::Image { width: w, height: h, pixels: (0..w * h).map(desk).collect() };
     let background = blur::blurred(&desktop);
-    let popup = style == "popup";
+    let note = match style.as_str() {
+        "blink" => Some(Nudge::Blink),
+        "posture" => Some(Nudge::Posture),
+        _ => None,
+    };
+    let popup = note.is_some() || style == "popup";
     let fonts = Fonts::for_text(&format!("{title}{text}"));
     let view = draw::View {
         background: (!popup).then_some(&background),
@@ -31,7 +38,7 @@ fn main() {
         popup,
         strict: !rest.is_empty(),
         snooze: true,
-        note: false,
+        note,
         seconds_left: 14,
         hold_progress: 0.4,
         eye_open: open.parse().unwrap(),
