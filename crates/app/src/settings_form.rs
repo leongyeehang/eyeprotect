@@ -1,9 +1,36 @@
 //! What the settings window shows and accepts, without any window code.
-use eyeprotect_core::settings::Settings;
+use eyeprotect_core::settings::{Message, Settings};
 use std::ops::RangeInclusive;
 
 pub const EVERY_MINUTES: RangeInclusive<u64> = 1..=240;
 pub const LENGTH_SECONDS: RangeInclusive<u64> = 5..=1800;
+
+/// In the order of `message_texts`.
+pub const MESSAGES: [Message; 8] = [
+    Message::ShortTitle,
+    Message::ShortText,
+    Message::ShortReminder,
+    Message::LongTitle,
+    Message::LongText,
+    Message::LongReminder,
+    Message::Blink,
+    Message::Posture,
+];
+
+pub fn message_texts(s: &Settings) -> [&str; 8] {
+    let m = &s.messages;
+    [
+        &m.short_title,
+        &m.short_text,
+        &m.short_reminder,
+        &m.long_title,
+        &m.long_text,
+        &m.long_reminder,
+        &m.blink,
+        &m.posture,
+    ]
+    .map(String::as_str)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppRow {
@@ -153,7 +180,7 @@ mod tests {
 
     #[test]
     fn every_accepted_value_can_be_saved() {
-        use eyeprotect_core::settings::{apply_change, Change, Message, DEFAULT_FILE};
+        use eyeprotect_core::settings::{apply_change, Change, DEFAULT_FILE};
         use std::time::Duration;
         let saves = |c| apply_change(DEFAULT_FILE, &c).is_ok();
         for n in EVERY_MINUTES {

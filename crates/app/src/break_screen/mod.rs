@@ -28,7 +28,7 @@ use winit::{
     application::ApplicationHandler,
     dpi::{PhysicalPosition, PhysicalSize},
     event::{ElementState, MouseButton, TouchPhase, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{Key, NamedKey},
     window::{Window, WindowId, WindowLevel},
 };
@@ -51,7 +51,7 @@ pub fn run(args: BreakArgs) -> ExitCode {
 }
 
 fn show(args: BreakArgs) -> Result<Outcome, Error> {
-    let event_loop = EventLoop::new()?;
+    let event_loop = backdrop::event_loop(args.style != BreakStyle::Popup)?;
     let mut screen = Screen {
         model: Model::new(&args),
         fonts: Fonts::for_text(&format!("{}{}{}", args.title, args.text, guide::words())),
@@ -63,6 +63,7 @@ fn show(args: BreakArgs) -> Result<Outcome, Error> {
         error: None,
     };
     event_loop.run_app(&mut screen)?;
+    backdrop::give_back_focus();
     match (screen.error, screen.leaving) {
         (Some(e), _) => Err(e),
         (None, Some((outcome, _))) => Ok(outcome),

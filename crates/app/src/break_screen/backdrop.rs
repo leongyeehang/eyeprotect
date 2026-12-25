@@ -12,9 +12,16 @@ mod imp {
     };
     use winit::{
         dpi::{PhysicalPosition, PhysicalSize},
+        error::EventLoopError,
+        event_loop::EventLoop,
         raw_window_handle::{HasWindowHandle, RawWindowHandle},
         window::Window,
     };
+
+    /// Whether the break takes the keyboard makes no difference here.
+    pub fn event_loop(_take_focus: bool) -> Result<EventLoop<()>, EventLoopError> {
+        EventLoop::new()
+    }
 
     /// Copies part of the screen into memory. The copy never leaves this process.
     pub fn capture(x: i32, y: i32, width: u32, height: u32) -> Option<Image> {
@@ -130,6 +137,9 @@ mod imp {
         }
     }
 
+    /// The system does this by itself.
+    pub fn give_back_focus() {}
+
     /// Puts a window exactly here. winit can leave it shifted when monitors differ in scaling.
     pub fn place(window: &Window, at: PhysicalPosition<i32>, size: PhysicalSize<u32>) {
         if let Some(hwnd) = handle(window) {
@@ -175,13 +185,198 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use crate::break_screen::blur::Image;
+    use objc2::rc::Retained;
+    use objc2_app_kit::{
+        NSApplication, NSApplicationActivationOptions, NSColor, NSRunningApplication, NSScreen,
+        NSView, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+    };
+    use objc2_foundation::{CGFloat, MainThreadMarker, NSPoint, NSRect, NSSize};
+    use std::cell::RefCell;
+    use winit::{
+        dpi::{PhysicalPosition, PhysicalSize},
+        error::EventLoopError,
+        event_loop::EventLoop,
+        platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS},
+        raw_window_handle::{HasWindowHandle, RawWindowHandle},
+        window::Window,
+    };
+
+    thread_local! {
+        /// The app that was in front before the break.
+        static LEFT: RefCell<Option<Retained<NSRunningApplication>>> = const { RefCell::new(None) };
+    }
+
+    /// The level of screen savers: above the menu bar and the Dock.
+    const ABOVE_EVERYTHING: isize = 1000;
+    const CORNER_RADIUS: CGFloat = 12.0;
+
+    /// Without a Dock icon or menus. Only a full screen break may come to the front.
+    pub fn event_loop(take_focus: bool) -> Result<EventLoop<()>, EventLoopError> {
+        if take_focus {
+            // Noted now, because starting the loop already brings this program to the front.
+            // SAFETY: no preconditions.
+            LEFT.set(unsafe { NSWorkspace::sharedWorkspace().frontmostApplication() });
+        }
+        EventLoop::builder()
+            .with_activation_policy(ActivationPolicy::Accessory)
+            .with_default_menu(false)
+            .with_activate_ignoring_other_apps(take_focus)
+            .build()
+    }
+
+    /// Not supported yet.
+    pub fn picture(_file: &str, _width: u32, _height: u32) -> Option<Image> {
+        None
+    }
+
+    /// Never copies the screen, because macOS asks the user for permission first.
+    pub fn capture(_x: i32, _y: i32, _width: u32, _height: u32) -> Option<Image> {
+        None
+    }
+
+    pub fn animations_enabled() -> bool {
+        // SAFETY: no preconditions.
+        unsafe { !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() }
+    }
+
+    /// The main monitor without the menu bar and the Dock, in pixels from its top left.
+    pub fn work_area() -> Option<(i32, i32, i32, i32)> {
+        let screen = main_screen()?;
+        let (all, free) = (screen.frame(), screen.visibleFrame());
+        let scale = screen.backingScaleFactor();
+        let top = all.size.height - free.origin.y - free.size.height;
+        let pixels = |points: CGFloat| (points * scale).round() as i32;
+        Some((
+            pixels(free.origin.x),
+            pixels(top),
+            pixels(free.size.width),
+            pixels(free.size.height),
+        ))
+    }
+
+    /// Shows a hidden window fully transparent, above everything, also over fullscreen apps.
+    /// winit would bring this program to the front if it showed the window itself.
+    pub fn show_transparent(window: &Window, take_focus: bool) {
+        let Some(w) = ns_window(window) else { return };
+        // SAFETY: called on the main thread, with a live window.
+        unsafe {
+            if w.isOpaque() {
+                // Only the popup has round corners. On a whole screen, the shadow is just a line.
+                w.setHasShadow(false);
+            }
+            w.setAlphaValue(0.0);
+            w.setLevel(ABOVE_EVERYTHING);
+            w.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+            w.orderFrontRegardless();
+        }
+        if take_focus {
+            if let Some(mtm) = MainThreadMarker::new() {
+                #[allow(deprecated)] // the new way does not come to the front by itself
+                NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+            }
+            w.makeKeyAndOrderFront(None);
+        }
+    }
+
+    /// Returns to the app that the break came in front of. macOS may choose another one.
+    pub fn give_back_focus() {
+        if let (Some(app), Some(mtm)) = (LEFT.take(), MainThreadMarker::new()) {
+            // The user may have moved on to another app during the break.
+            // SAFETY: called on the main thread.
+            unsafe {
+                if NSApplication::sharedApplication(mtm).isActive() {
+                    app.activateWithOptions(NSApplicationActivationOptions(0));
+                }
+            }
+        }
+    }
+
+    /// Puts a window exactly here. winit converts positions with the scale of the wrong monitor
+    /// when monitors differ in scaling.
+    pub fn place(window: &Window, at: PhysicalPosition<i32>, size: PhysicalSize<u32>) {
+        let (Some(w), Some(main)) = (ns_window(window), main_screen()) else { return };
+        // The popup belongs to the main monitor, and only a break covers a whole one.
+        let scale = window
+            .available_monitors()
+            .find(|m| m.position() == at && m.size() == size)
+            .map_or(main.backingScaleFactor(), |m| m.scale_factor());
+        let points = |pixels: f64| pixels / scale;
+        let (width, height) = (points(size.width.into()), points(size.height.into()));
+        // macOS counts from the bottom of the main monitor.
+        let bottom = main.frame().size.height - points(at.y.into()) - height;
+        let origin = NSPoint::new(points(at.x.into()), bottom);
+        w.setFrame_display(NSRect::new(origin, NSSize::new(width, height)), true);
+    }
+
+    pub fn round_corners(window: &Window) {
+        let (Some(w), Some(view)) = (ns_window(window), ns_view(window)) else { return };
+        w.setOpaque(false);
+        // SAFETY: called on the main thread. The view has a layer, because it is drawn on
+        // through one, and layers have both properties.
+        unsafe {
+            w.setBackgroundColor(Some(&NSColor::clearColor()));
+            let layer: Option<Retained<objc2::runtime::NSObject>> =
+                objc2::msg_send_id![&view, layer];
+            if let Some(layer) = layer {
+                let _: () = objc2::msg_send![&layer, setCornerRadius: CORNER_RADIUS];
+                let _: () = objc2::msg_send![&layer, setMasksToBounds: true];
+            }
+        }
+    }
+
+    pub fn let_clicks_through(window: &Window) {
+        if let Some(w) = ns_window(window) {
+            w.setIgnoresMouseEvents(true);
+        }
+    }
+
+    pub fn set_opacity(window: &Window, alpha: u8) {
+        if let Some(w) = ns_window(window) {
+            // SAFETY: called on the main thread, with a live window.
+            unsafe { w.setAlphaValue(CGFloat::from(alpha) / 255.0) };
+        }
+    }
+
+    /// The one with the menu bar in the settings of the displays, where positions start.
+    fn main_screen() -> Option<Retained<NSScreen>> {
+        NSScreen::screens(MainThreadMarker::new()?).first_retained()
+    }
+
+    fn ns_view(window: &Window) -> Option<Retained<NSView>> {
+        match window.window_handle().ok()?.as_raw() {
+            // SAFETY: winit gives a pointer to the live view of this window.
+            RawWindowHandle::AppKit(h) => unsafe { Retained::retain(h.ns_view.as_ptr().cast()) },
+            _ => None,
+        }
+    }
+
+    fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
+        ns_view(window)?.window()
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use crate::break_screen::blur::Image;
     use winit::{
         dpi::{PhysicalPosition, PhysicalSize},
+        error::EventLoopError,
+        event_loop::EventLoop,
         window::Window,
     };
+
+    /// Whether the break takes the keyboard makes no difference here.
+    pub fn event_loop(_take_focus: bool) -> Result<EventLoop<()>, EventLoopError> {
+        EventLoop::new()
+    }
 
     pub fn picture(_file: &str, _width: u32, _height: u32) -> Option<Image> {
         None
@@ -205,6 +400,9 @@ mod imp {
             window.focus_window();
         }
     }
+
+    /// The system does this by itself.
+    pub fn give_back_focus() {}
 
     pub fn place(window: &Window, at: PhysicalPosition<i32>, size: PhysicalSize<u32>) {
         window.set_outer_position(at);

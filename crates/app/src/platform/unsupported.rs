@@ -1,11 +1,13 @@
+//! Parts that a system does not have yet.
 use crate::update::Version;
 use std::process::ExitCode;
 
 fn unsupported() -> ExitCode {
-    eprintln!("eyeprotect does not support this system yet");
+    eprintln!("eyeprotect cannot do this on this system yet");
     ExitCode::FAILURE
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn run(_updated: bool) -> ExitCode {
     unsupported()
 }
@@ -14,6 +16,7 @@ pub fn run_menu(_: &[String]) -> ExitCode {
     unsupported()
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn run_settings() -> ExitCode {
     unsupported()
 }

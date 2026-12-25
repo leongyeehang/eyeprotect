@@ -29,7 +29,7 @@ Measured on one Windows 11 PC, with the small reminders off. See [how, and the l
 
 ## Install
 
-**Windows 10 or 11, 64-bit.** Linux and macOS are planned.
+**Windows 10 or 11, 64-bit.** An experimental macOS version can be [built from source](#macos-experimental). Linux is planned.
 
 1. Download **`eyeprotect-setup.exe`** from the [latest release](https://github.com/leongyeehang/eyeprotect/releases/latest) and run it. It installs only for you, so it does not need an administrator.
 2. Look for the green eye in the tray. Windows may hide it behind the **^** arrow.
@@ -91,6 +91,29 @@ Install [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then ru
 cargo test --workspace
 cargo build --release
 ```
+
+## macOS (experimental)
+
+There is no download yet. Install [Rust](https://rustup.rs) and Apple's command line tools (`xcode-select --install`), then build it and copy it to where it can stay:
+
+```sh
+cargo build --release
+mkdir -p ~/Applications
+cp target/release/eyeprotect ~/Applications/
+nohup ~/Applications/eyeprotect >/dev/null 2>&1 &
+```
+
+Look for the green eye in the menu bar. A countdown beside it is the 10-second warning. **Settings** opens a window like the one on Windows, with the settings that work on macOS. Changes are saved as you make them. You can also edit the file by hand: **Open file** is on the **General** page.
+
+What is different from Windows for now:
+
+- Breaks fade to a plain dark background. The screen is not copied, so macOS asks for no permission.
+- These settings are not in the window, and do nothing in the file yet: calls, videos, Do Not Disturb, chosen apps, shortcuts, your own picture and sound file, and updates. Terminal commands such as `eyeprotect status` do not work either.
+- It uses more memory: about 12 MB while waiting on one Mac mini, and briefly about 180 MB for a full screen break on a 4K monitor. The menu bar icon and its menu have to stay loaded on macOS.
+- If the menu bar and the Dock both hide themselves, a maximised window can look like a fullscreen app, and breaks wait. Set `hold_during_fullscreen = false` to get them anyway.
+- If you move the program, turn **Start when I sign in** on again.
+
+To remove it, turn off **Start when I sign in**, choose **Quit**, then delete the program and `~/Library/Application Support/eyeprotect`.
 
 ## Health note
 
