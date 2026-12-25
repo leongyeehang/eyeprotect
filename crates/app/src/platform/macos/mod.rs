@@ -1,5 +1,7 @@
 //! The macOS background app: one timer and one menu bar icon.
 mod login;
+pub mod settings;
+mod settings_layout;
 mod system;
 mod tray;
 
@@ -25,7 +27,7 @@ use std::{
     cell::{Cell, RefCell},
     fs::{self, File},
     path::PathBuf,
-    process::{Command, ExitCode},
+    process::ExitCode,
     time::{Duration, SystemTime},
 };
 use system::MacSystem;
@@ -77,6 +79,12 @@ declare_class!(
 
         #[method(woke:)]
         fn woke(&self, _notification: Option<&AnyObject>) {
+            with_app(App::check);
+        }
+
+        /// The settings window saved something.
+        #[method(saved:)]
+        fn saved(&self, _notification: Option<&AnyObject>) {
             with_app(App::check);
         }
 
@@ -164,6 +172,7 @@ pub fn run(_updated: bool) -> ExitCode {
             Some(NSWorkspaceDidWakeNotification),
             None,
         );
+        settings::listen(&delegate, sel!(saved:));
     }
     let tray = Tray::new(mtm, &delegate);
     DELEGATE.set(Some(delegate));
@@ -256,6 +265,7 @@ impl App<MacSystem> {
     /// Collects a closed break screen before anything else, and picks up edits to the settings.
     fn check(&mut self) {
         self.system_mut().tidy();
+        settings::tidy();
         if let Some(code) = self.system_mut().take_exit() {
             self.break_exited(code);
         }
@@ -276,7 +286,7 @@ impl App<MacSystem> {
 
 fn carry_out(request: Option<Request>) {
     match request {
-        Some(Request::OpenSettings) => open_settings(),
+        Some(Request::OpenSettings) => settings::open(),
         Some(Request::Tell(text)) => show_message(&text),
         Some(Request::Quit) => {
             if let Some(mtm) = MainThreadMarker::new() {
@@ -285,17 +295,6 @@ fn carry_out(request: Option<Request>) {
             }
         }
         _ => {}
-    }
-}
-
-/// There is no settings window yet, so this opens the file in the usual text editor.
-fn open_settings() {
-    let opened = settings_path().is_some_and(|path| {
-        // Ends at once. The editor is not started by this process.
-        Command::new("/usr/bin/open").arg("-t").arg(path).status().is_ok_and(|s| s.success())
-    });
-    if !opened {
-        show_message("The settings file could not be opened.");
     }
 }
 

@@ -16,7 +16,7 @@ mod unsupported;
 #[cfg(windows)]
 mod windows;
 #[cfg(target_os = "macos")]
-pub use macos::run;
+pub use macos::{run, settings::run as run_settings};
 #[cfg(not(windows))]
 pub use unsupported::*;
 #[cfg(windows)]

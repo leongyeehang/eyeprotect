@@ -16,6 +16,7 @@ pub fn run_menu(_: &[String]) -> ExitCode {
     unsupported()
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn run_settings() -> ExitCode {
     unsupported()
 }

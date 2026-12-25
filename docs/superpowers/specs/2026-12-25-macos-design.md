@@ -35,3 +35,11 @@ Calls, videos, Do Not Disturb, chosen apps, shortcuts, own picture, own sound fi
 - Window effects go in `break_screen/backdrop.rs`, where the Windows ones are.
 - Windows behaviour must not change.
 - Only one monitor is available for testing.
+
+## Addition, 2026-12-25: settings window
+
+Asked for by the user after the first version. Replaces "the menu entry opens the settings file".
+
+- A separate process, `eyeprotect --settings`, that exists only while the window is open, as on Windows. Built from standard AppKit controls, so it follows light and dark mode.
+- Pages: Breaks, Limits, Reminders, Words, History, General. Only settings that work on macOS are shown (**my call**). The words of the reminder before a break are left out, because the menu bar counts down instead.
+- It saves to the same file and tells the background app with a distributed notification, so changes take effect at once.

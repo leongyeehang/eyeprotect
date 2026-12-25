@@ -6,11 +6,11 @@ use super::{
 };
 use crate::{
     history,
-    settings_form::{self as form, AppRow},
+    settings_form::{self as form, message_texts, AppRow, MESSAGES},
     settings_store::SettingsStore,
 };
 use eyeprotect_core::{
-    settings::{BreakStyle, Change, Message, Settings, MESSAGE_LIMIT, PATH_LIMIT},
+    settings::{BreakStyle, Change, MESSAGE_LIMIT, PATH_LIMIT},
     shortcut::{Key, Shortcut},
 };
 // Named because Windows has a `STRICT` too.
@@ -50,17 +50,6 @@ const NUMBER_DELAY: u32 = 2000;
 const TBM_GETPOS: u32 = WM_USER;
 
 const SAVED: &str = "Changes are saved as you make them.";
-
-const MESSAGES: [Message; 8] = [
-    Message::ShortTitle,
-    Message::ShortText,
-    Message::ShortReminder,
-    Message::LongTitle,
-    Message::LongText,
-    Message::LongReminder,
-    Message::Blink,
-    Message::Posture,
-];
 
 /// What a number box accepts, what it changes, and what to say about other numbers.
 type NumberBox = (RangeInclusive<u64>, fn(u64) -> Change, &'static str);
@@ -737,21 +726,6 @@ fn play(file: &str) {
     }
 }
 
-fn message_texts(s: &Settings) -> [&str; 8] {
-    let m = &s.messages;
-    [
-        &m.short_title,
-        &m.short_text,
-        &m.short_reminder,
-        &m.long_title,
-        &m.long_text,
-        &m.long_reminder,
-        &m.blink,
-        &m.posture,
-    ]
-    .map(String::as_str)
-}
-
 /// The name of an app that is not open: Windows knows where many of them are installed.
 fn title_of_closed(file: &str) -> String {
     let key = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{file}");
@@ -1212,6 +1186,7 @@ fn open_in_editor(window: HWND, path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eyeprotect_core::settings::Settings;
 
     #[test]
     fn every_page_has_controls_and_words_match_their_boxes() {
