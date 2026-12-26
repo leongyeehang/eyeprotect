@@ -43,6 +43,8 @@ pub struct MenuView<'a> {
     pub state: State,
     pub until_break: Option<Duration>,
     pub settings: &'a Settings,
+    /// Something is wrong with the program itself.
+    pub trouble: Option<&'a str>,
     pub error: Option<&'a str>,
     /// What breaks are waiting for, such as the name of an app.
     pub reason: Option<&'a str>,
@@ -73,6 +75,9 @@ pub fn build(v: &MenuView) -> Vec<Item> {
     if let Some(version) = v.update {
         items.push(button(&format!("Update to {version}"), Action::Update(version)));
         items.push(Item::Separator);
+    }
+    if let Some(trouble) = v.trouble {
+        items.push(Item::Label(trouble.into()));
     }
     if let Some(error) = v.error {
         items.push(Item::Label(format!("Settings problem: {error}")));
@@ -185,6 +190,7 @@ mod tests {
             state,
             until_break: None,
             settings,
+            trouble: None,
             error: None,
             reason: None,
             starts_at_login: false,
@@ -291,6 +297,7 @@ mod tests {
                 state: State::Working,
                 until_break: None,
                 settings: &settings,
+                trouble: None,
                 error: None,
                 reason: None,
                 starts_at_login: on,
@@ -314,6 +321,7 @@ mod tests {
                 state: State::Working,
                 until_break: None,
                 settings: &settings,
+                trouble: None,
                 error: None,
                 reason: None,
                 starts_at_login: false,
@@ -336,6 +344,7 @@ mod tests {
             state: State::Working,
             until_break: None,
             settings: &settings,
+            trouble: None,
             error,
             reason: None,
             starts_at_login: false,

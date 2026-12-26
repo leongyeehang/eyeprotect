@@ -41,12 +41,18 @@ const POSTURE_NOTE: Duration = Duration::from_secs(10);
 
 const LOG_LIMIT: u64 = 64 * 1024;
 
+/// Once can be chance.
+const FAILURES_TO_TELL: u32 = 2;
+const NOT_OPENING: &str = "The break screen does not open. Quit eyeprotect and install it again";
+
 pub struct App<S> {
     system: S,
     store: SettingsStore,
     engine: Engine,
     /// Set while a break screen is open: when to give up on it.
     kill_at: Option<Duration>,
+    /// How many break screens in a row did not open, or crashed.
+    failures: u32,
     /// The chosen app that is in front, and the name to show for it.
     pausing_app: Option<(PathBuf, String)>,
     /// When to look for a newer version again.
@@ -80,6 +86,7 @@ impl<S: System> App<S> {
             store,
             engine,
             kill_at: None,
+            failures: 0,
             pausing_app: None,
             update_at,
             update: None,
@@ -157,7 +164,9 @@ impl<S: System> App<S> {
         }
         let outcome = outcome_from_code(code);
         if outcome.is_none() {
-            self.log(&format!("the break screen failed with code {code}"));
+            self.break_failed(&format!("the break screen failed with code {code}"));
+        } else {
+            self.failures = 0;
         }
         let settings = self.store.settings();
         if outcome == Some(Outcome::Completed) && settings.sound {
@@ -166,6 +175,21 @@ impl<S: System> App<S> {
         let outcome = outcome.unwrap_or(Outcome::Completed);
         self.break_over(outcome);
         self.command(Command::BreakEnded(outcome));
+    }
+
+    /// Without this, breaks that never appear look like an app that has closed.
+    fn break_failed(&mut self, message: &str) {
+        self.log(message);
+        self.failures = self.failures.saturating_add(1);
+        if self.failures == FAILURES_TO_TELL {
+            self.system.warn(NOT_OPENING);
+            self.offered_update = false;
+        }
+    }
+
+    /// What to tell the user if breaks do not appear.
+    pub fn trouble(&self) -> Option<&'static str> {
+        (self.failures >= FAILURES_TO_TELL).then_some(NOT_OPENING)
     }
 
     /// The helper that looked for a newer version has closed.
@@ -275,6 +299,7 @@ impl<S: System> App<S> {
             state: self.engine.state(),
             until_break: self.engine.until_break(),
             settings: self.store.settings(),
+            trouble: self.trouble(),
             error: self.store.error().or(self.shortcut_problem.as_deref()),
             can_snooze: self.engine.can_snooze(),
             reason: self.reason(),
@@ -489,7 +514,7 @@ impl<S: System> App<S> {
                         self.script(&line, &[("EYEPROTECT_BREAK", history::kind_word(kind))]);
                     }
                     Err(e) => {
-                        self.log(&format!("could not start the break screen: {e}"));
+                        self.break_failed(&format!("could not start the break screen: {e}"));
                         self.command(Command::BreakEnded(Outcome::Completed));
                     }
                 }
@@ -724,6 +749,40 @@ mod tests {
         assert_eq!(r.app.status(), "Next break in 20 min");
         let log = std::fs::read_to_string(r.dir.file().with_file_name("eyeprotect.log")).unwrap();
         assert!(log.contains("could not start the break"), "{log}");
+    }
+
+    fn says_not_opening(r: &Rig) -> (usize, bool) {
+        let told = r.fake.borrow().warnings.iter().filter(|w| *w == NOT_OPENING).count();
+        (told, r.app.menu().contains(&Item::Label(NOT_OPENING.into())))
+    }
+
+    #[test]
+    fn says_when_the_break_screen_keeps_failing() {
+        let mut r = Rig::new("");
+        let fail = |r: &mut Rig, code| {
+            r.app.action(Action::TakeBreak);
+            r.app.break_exited(code);
+        };
+        fail(&mut r, 1);
+        assert_eq!(says_not_opening(&r), (0, false), "once can be chance");
+        fail(&mut r, 1);
+        assert_eq!(says_not_opening(&r), (1, true));
+        fail(&mut r, 1);
+        assert_eq!(says_not_opening(&r), (1, true), "one notification is enough");
+        fail(&mut r, 10);
+        assert_eq!(says_not_opening(&r), (1, false), "it works again");
+        fail(&mut r, 1);
+        assert_eq!(says_not_opening(&r), (1, false), "counts from the start again");
+    }
+
+    #[test]
+    fn says_when_the_break_screen_cannot_be_started() {
+        let mut r = Rig::new("");
+        r.fake.borrow_mut().refuse_breaks = true;
+        r.run(20 * MIN);
+        assert_eq!(says_not_opening(&r), (0, false));
+        r.run(20 * MIN);
+        assert_eq!(says_not_opening(&r), (1, true));
     }
 
     #[test]

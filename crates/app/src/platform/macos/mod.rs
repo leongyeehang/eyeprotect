@@ -277,9 +277,12 @@ impl App<MacSystem> {
     }
 
     fn refresh_tray(&mut self, warning_left: Option<Duration>) {
-        let (tip, resting) = (self.status(), self.resting());
+        let resting = self.resting();
+        let tip = self.trouble().map_or_else(|| self.status(), String::from);
         let seconds = |left: Duration| left.as_secs() + u64::from(left.subsec_nanos() > 0);
-        let countdown = warning_left.map_or(String::new(), |left| seconds(left).to_string());
+        // Notifications need permission, so a mark beside the icon says that something is wrong.
+        let mark = if self.trouble().is_some() { "!" } else { "" };
+        let countdown = warning_left.map_or(mark.into(), |left| seconds(left).to_string());
         self.system_mut().tray.update(tip, countdown, resting);
     }
 }

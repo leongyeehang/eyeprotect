@@ -13,6 +13,8 @@ Set `break_every_minutes = 1` and `break_length_seconds = 5` in the settings fil
 | Edited settings are picked up without opening the menu | Passed 2026-12-25, scripted |
 | Typo in the settings file shows in the menu | Passed 2026-12-25, scripted |
 | Break screen that hangs is closed | Passed 2026-12-25, scripted |
+| Updating with the steps in the README, also after macOS has blocked the program | Passed 2026-12-26, scripted |
+| Exclamation mark and menu line after two break screens in a row fail | Not checked on screen, only in unit tests |
 | Own scripts at break start and end | Passed 2026-12-25, scripted |
 | Starting a second copy shows a message | Passed 2026-12-25, scripted |
 | Settings window: all pages, every switch, slider, number and text, a number out of range, closing | Passed 2026-12-25, scripted, pictures |

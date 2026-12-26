@@ -103,7 +103,18 @@ cp target/release/eyeprotect ~/Applications/
 nohup ~/Applications/eyeprotect >/dev/null 2>&1 &
 ```
 
-Look for the green eye in the menu bar. A countdown beside it is the 10-second warning. **Settings** opens a window like the one on Windows, with the settings that work on macOS. Changes are saved as you make them. You can also edit the file by hand: **Open file** is on the **General** page.
+Look for the green eye in the menu bar. A countdown beside it is the 10-second warning. An exclamation mark means that the break screen keeps failing to open, and the menu says what to do. **Settings** opens a window like the one on Windows, with the settings that work on macOS. Changes are saved as you make them. You can also edit the file by hand: **Open file** is on the **General** page.
+
+To update, choose **Quit** in the menu first. Then delete the old program before copying the new one:
+
+```sh
+cargo build --release
+rm ~/Applications/eyeprotect
+cp target/release/eyeprotect ~/Applications/
+nohup ~/Applications/eyeprotect >/dev/null 2>&1 &
+```
+
+Do not copy over the old program. macOS remembers the signature of the file that was there, and may then block every break screen and reminder. If that has happened, the same steps fix it. Your settings are kept.
 
 What is different from Windows for now:
 
